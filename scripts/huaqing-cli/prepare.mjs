@@ -140,15 +140,17 @@ async function prepare() {
 
 直接选择往返居住地费用报销。办理中不提问：按已核实事实先保存同一张草稿；缺事实不编造，最终在醒目草稿链接后集中列出请用户审查和手填的字段。真实保存/回读失败就如实说明。仅保存草稿，不提交审批。
 
-材料先复用 Huaqing attachment pre-read。PDF/OFD 等统一用内置 offline-document-parser（huaqing_offline_file 的 read_documents；OFD 可用 read_ofd）；外层压缩包用 extract_and_read。禁止绕到终端、通用 OCR 或其它解析器。保存原件路径、票面字段和 SHA-256，只有 PDF 已标记缺文字层的页面才补图。
+用户提供发票原件时，每份原件必须走 OA 原件上传。即使汇总单重复列出同一票号，也要上传对应的原始 OFD/PDF；汇总单作为支持材料。每份只尝试一次，最终分别报告收到原件、确认入库和挂到表单的数量及失败原因。保存材料草稿或调用 oa.expense.home.fill 时，宿主按原单执行上传。已有原单也可以调用 oa.expense.invoice.save，传 expenseType=home-travel。使用返回的 infoId 验真并关联同一原单，再补填行程金额。普通差旅的 oa.expense.draft.fill 不适用于此单。
+
+PDF/OFD 发票直接使用 OA 原件识别。按 invoiceUploads.attempted[].facts 中的 number、date、buyer、totalAmount 填发票明细，保留同一张草稿。行程、费用分摊和收款账户使用相应证明。申请单、汇总单等支持材料使用 offline-document-parser；外层压缩包用 extract_and_read。
 `))
     const homeReference = join(homeSkill, 'references', 'home-travel.md')
     const homeSteps = await readFile(homeReference, 'utf8')
     await writeFile(homeReference, homeSteps
-      .replace('用 \`oa.file.inspect\` 传', '先复用 Huaqing attachment pre-read 或调用 huaqing_offline_file 的 read_documents；只在缺少原件文件摘要时才用 \`oa.file.inspect\` 传')
+      .replace('用 \`oa.file.inspect\` 传', '先分拣原票和支持材料：原票采用 OA OCR，支持材料用 huaqing_offline_file；只在缺少原件文件摘要时才用 \`oa.file.inspect\` 传')
       .replace('县名无匹配时保留原文并请用户确认 OA 市级选项。', '县名无匹配时保留原文，最终列为待手填。')
       .replace('集中询问仍缺的事实。', '保存草稿后集中列出仍缺的事实；办理中不提问。')
-      .replace('扫描 PDF 的原件可读但票面无法提取时，直接用', '扫描 PDF 仅在指定离线解析器已确认缺文字层且补图仍不能读取时，才按此费用模板支持的专用入库能力用')
+      .replace('扫描 PDF 的原件可读但票面无法提取时，直接用', 'PDF/OFD 发票原件按此费用模板的专用识别入库能力直接用')
       .replace('按实际结果列出已挂、被拒及仍需核实的票。', '同一原件最多一次实际上传/入库尝试；失败不重传、不换入口，不等待执行锁。OFD 若被专用入口拒绝，不伪造 infoId；先保存该模板可独立保存的草稿字段，最终列出票面和待手工关联信息。按实际结果列出已挂、被拒及仍需核实的票。'))
     await writeFile(join(staging, 'desktop-bundle.json'), `${JSON.stringify({
       ...lock, platform: process.platform, arch: process.arch

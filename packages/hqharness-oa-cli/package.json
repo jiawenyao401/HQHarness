@@ -5,6 +5,7 @@
   "type": "module",
   "main": "./index.js",
   "exports": { ".": "./index.js", "./package.json": "./package.json" },
+  "dependencies": { "fflate": "0.8.3" },
   "peerDependencies": {
     "@napi-rs/canvas": "1.0.13",
     "pdfjs-dist": "6.5.438",

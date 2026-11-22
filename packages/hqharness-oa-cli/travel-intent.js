@@ -15,7 +15,9 @@ export function travelIntent(text) {
     return { travel: true, kind: 'home' }
   }
   const travel = lines.some(line => /(?:差旅|出差).{0,18}报销|报销.{0,18}(?:差旅|出差|这趟)|(?:travel|trip) reimbursement/iu.test(line))
-  return { travel, kind: 'ordinary' }
+  const delegatedTrip = lines.some(line => /(?:出差|差旅).{0,18}(?:票据|发票|车票)/u.test(line)) &&
+    lines.some(line => /(?:帮|办理|走|做|申请|代).{0,12}报销/u.test(line))
+  return { travel: travel || delegatedTrip, kind: 'ordinary' }
 }
 
 export function travelWorkflowKind(name) {

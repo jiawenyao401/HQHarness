@@ -159,7 +159,7 @@ it('pre-reads mixed human attachments before the first model message; reuses the
     f.uploads.set(id, path)
   }
   const message = { role: 'user', id: 'mixed', source: { kind: 'user' }, content: [
-    { type: 'text', text: '帮我把这些材料报销一下' },
+    { type: 'text', text: '请帮我读取这些文件' },
     ...files.map(([attachmentId, name]) => ({ type: 'file', attachment: { attachmentId, name } }))
   ] }
   const decision = await prepareOfflineAttachmentStep(f.ctx, { ...f.exec, messages: [message] }, async () => ({ kind: 'enter', messages: [message] }))
@@ -181,6 +181,23 @@ it('pre-reads mixed human attachments before the first model message; reuses the
   expect(await runOfflineFile(f.ctx, f.exec, { action: 'read_ofd', paths: [f.uploads.get('bad')] })).toMatchObject({ files: [{ ok: false, cacheHit: true }] })
   expect(offlineParsingGuard(f.exec.agent, 'bash', { command: 'pdftotext foo.pdf -' })).toContain('HUAQING_OFFLINE_REQUIRED')
   expect(offlineParsingGuard(f.exec.agent, 'bash', { command: 'pwd' })).toBeUndefined()
+})
+
+it.each(['差旅报销', '往返居住地报销'])('routes invoice bytes through OA for %s while keeping the supporting PDF on the document skill', async workflow => {
+  const f = await fixture()
+  const names = ['扫描件.pdf', '电子票据汇总单.pdf', '26119121164000191253.ofd']
+  for (const name of names) {
+    const path = join(f.workspace, name)
+    f.uploads.set(name, path)
+    await writeFile(path, name.endsWith('.pdf') ? pdf(false) : ofd())
+  }
+  const message = { id: workflow, source: { kind: 'user' }, content: [{ type: 'text', text: '帮我办' + workflow },
+    ...names.map(name => ({ type: 'file', attachment: { name, attachmentId: name } }))] }
+  const decision = await prepareOfflineAttachmentStep(f.ctx, { ...f.exec, messages: [message] }, async () => ({ kind: 'enter', messages: [message] }))
+  const files = JSON.parse(decision.messages[1].content[0].text.split('\n').at(-1)).parsedFiles
+  expect(files.map(f => f.recognition ?? f.skill)).toEqual(['oa-ocr', 'offline-document-parser', 'oa-ocr'])
+  expect(files[0].text).toBeUndefined()
+  expect(files[2].parserRevision).toBeUndefined()
 })
 
 it('pre-reads an exact authorized workspace path without scanning the rest of the workspace', async () => {

@@ -51,9 +51,19 @@ it('attempts each distinct verified original once when successful, and does not 
   const originals = [invoice, { ...invoice, number: '26139520372000031249' }].map((ticket, i) => ({ number: ticket.number, sha256: String(i + 1).repeat(64) }))
   const input = { ...fields, invoices: originals.map(item => ({ ...invoice, number: item.number })) }
   const first = await flow.uploadBeforeSave(session, 'first', 'test', input, originals, upload)
-  expect(first).toEqual({ status: 'receipts-returned', attempted: originals.map(item => ({ number: item.number, status: 'receipt-returned' })), notAttempted: [] })
+  expect(first).toEqual({ status: 'receipts-returned', attempted: originals.map(item => ({ number: item.number, status: 'receipt-returned', fileId: 'receipt' })), notAttempted: [] })
   expect(await flow.uploadBeforeSave(session, 'first', 'test', input, originals, upload)).toEqual(first)
   expect(upload).toHaveBeenCalledTimes(2)
   const saved = await flow.observe({ session, turn: 'first', profile: 'test', operation: 'oa.expense.draft.fill', input, result: draft })
   expect(saved.pendingInvoices.map(item => item.number)).toEqual(originals.map(item => item.number))
+})
+
+it('preserves the upload receipt from a successful tracked admission in lossless tool JSON', async () => {
+  const flow = createTravelInvoiceFinish()
+  const r = await flow.uploadBeforeSave({}, 'turn', 'profile', fields, [{ ...invoice, sha256: 'a'.repeat(64) }], () => ({
+    envelope: { ok: true, data: { invoiceSaved: true, infoId: '123', readback: 'live', execution: { executionId: 'run',
+      steps: [{ stepId: 'invoice-original-upload', status: 'succeeded', objectId: '456' }] } } }
+  }))
+  expect(r).toStrictEqual(JSON.parse(JSON.stringify(r)))
+  expect(r.attempted[0]).toMatchObject({ status: 'entity-confirmed', fileId: '456', executionId: 'run', infoId: '123' })
 })

@@ -92,6 +92,7 @@ export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
       }
       if (route === 'invoiceOcr') {
         if (!gateway.uploaded || body.fileTypeStr !== 'ofd' || body.image_index !== 'synthetic-ofd-blob') return send(400)
+        if (body.is_save === '0' && gateway.failSave) return send(200, receipt({ infos: [{ ret: { ret: '19' } }] }))
         if (body.is_save === '0') gateway.admitted = true
         return send(200, receipt({ infos: [{ ret: { ret: '0' }, info }] }))
       }
@@ -115,6 +116,8 @@ export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
         mainFieldList: fields.filter(field => field.subFormId === '-1'),
         detailFieldList: fields.filter(field => field.subFormId !== '-1').map(field => ({ ...field, detail: true, detailTableId: field.subFormId })) })
     }
+    if (travelDraft && route === 'upload' && body.multipart && body.contentTypeOfd && body.nameOfd)
+      return send(200, { errcode: 0, data: { fileid: 'OFD_SUPPORT', name: 'support.ofd', extName: 'ofd' } })
     if (dynamic) {
       const workflows = dynamic.workflows
       if (route === 'upload') {

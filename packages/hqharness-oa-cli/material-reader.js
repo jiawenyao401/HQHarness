@@ -83,7 +83,7 @@ async function readPdfMaterial(ctx, exec, path, input) {
   if (!Number.isInteger(first) || first < 1 || !Number.isInteger(count) || count < 1 || count > 3) throw deny('Read 1-3 PDF pages starting at a positive page number.')
   const { runOfflineFile } = await import('./offline-files.js')
   const parsed = await runOfflineFile(ctx, exec, { action: 'read', path })
-  if (!parsed.ok) return parsed
+  if (!parsed.ok || parsed.recognition === 'oa-ocr') return parsed
   if (first > parsed.pages.length) throw deny('Requested PDF page does not exist.')
   const pageCount = parsed.pages.length
   const pages = parsed.pages.slice(first - 1, first - 1 + count).map(page => ({ ...page, needsVisualRead: page.status === 'needs_ocr' }))

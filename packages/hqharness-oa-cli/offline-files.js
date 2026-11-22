@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { Worker } from 'node:worker_threads'
+import { unzipSync } from 'fflate'
 import { Transform } from 'node:stream'
 import { spawn } from 'node:child_process'
 import { constants, createWriteStream } from 'node:fs'
@@ -13,7 +15,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { offlineFileKind } from './file-kinds.js'
 import { readMaterial } from './material-reader.js'
 import { scopeMaterials, uploadedMaterialEntries } from './materials.js'
-import { humanMessage } from './travel-intent.js'
+import { humanMessage, travelIntent } from './travel-intent.js'
 
 const skillRoot = fileURLToPath(new URL('./offline-skills/', import.meta.url))
 const outputBudget = 2 * 1024 * 1024
@@ -29,6 +31,7 @@ export function offlineFilePrompt({ agent }) {
     const kind = offlineFileKind(block.attachment.name)
     if (kind) kinds.add(kind)
   }
+  if (reimbursementMaterials(message)) return 'For travel and home reimbursement, invoice originals are routed to OA OCR. Use invoiceUploads.attempted[].facts for the form. Only supporting documents use offline-document-parser; archives use extract_and_read. Never upload a second time to obtain facts.'
   if (!kinds.size) return routing
   // Add only fixed type names, never attachment names or untrusted text to the system prompt.
   const detected = ['pdf', 'ofd', 'xml', 'archive'].filter(kind => kinds.has(kind)).join(', ')
@@ -147,20 +150,93 @@ function documentTurn(exec) {
 }
 const failed = error => ({ ok: false, error: { code: error?.code ?? 'HUAQING_OFFLINE_PARSE_FAILED' } })
 
+const supportingDocument = /汇总|清单|申请|通知|账户|对账|说明|行程单(?!.*(?:发票|电子客票))|summary|statement/iu
+const invoiceLabel = /发票|电子客票|铁路电子票|invoice|(?:^|[^0-9])[0-9]{20}(?![0-9])/iu
+function reimbursementMaterials(message) {
+  const text = messageText(message)
+  return !guiOnly.test(text.trim()) && !/(?:只|仅)(?:需|要)?(?:核对|检查|读取|解析|查询)|(?:不要|不用|别)(?:建单|报销|上传)/u.test(text) &&
+    (travelIntent(text).travel || /帮我报销|办理报销|报销一下/u.test(text))
+}
+
+async function pdfHeading(data, signal) {
+  const worker = new Worker(new URL('./pdf-worker.js', import.meta.url), {
+    workerData: { data: new Uint8Array(data), headingOnly: true }, resourceLimits: { maxOldGenerationSizeMb: 192 }
+  })
+  const abort = () => { void worker.terminate() }
+  const timer = setTimeout(abort, 4500)
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    if (signal?.aborted) abort()
+    return await new Promise(resolve => {
+      worker.once('message', m => resolve(m.heading ?? ''))
+      worker.once('exit', () => resolve(''))
+      worker.once('error', () => resolve(''))
+    })
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+    await worker.terminate()
+    signal?.throwIfAborted()
+  }
+}
+
+// Inspect a bounded heading for document type and duplicate lookup only.
+// The four business fields are supplied by the OA service.
+async function invoiceCandidate(file, name, kind, signal) {
+  if (!['pdf', 'ofd'].includes(kind) || supportingDocument.test(name)) return
+  const fileNumber = name.match(/(?<![0-9])[0-9]{20}(?![0-9])/u)?.[0]
+  if (fileNumber) return { numbers: new Set([fileNumber]) }
+  const bytes = await readFile(file, { signal })
+  let heading = ''
+  if (kind === 'ofd') {
+    try {
+      let remaining = 192 * 1024
+      const pages = unzipSync(bytes, { filter: member => {
+        if (!/(?:^|\/)(?:Pages\/Page_0\/Content|Page)\.xml$/iu.test(member.name) || member.originalSize > remaining) return false
+        remaining -= member.originalSize
+        return true
+      } })
+      const tokens = Object.values(pages).flatMap(xml =>
+        [...Buffer.from(xml).toString('utf8').matchAll(/<(?:[\w.-]+:)?TextCode\b[^>]*>([^<]*)<\//gu)].map(match => match[1].trim()))
+      heading = tokens.join(' ').slice(0, 5000)
+      const numbers = new Set(tokens.filter(token => /^[0-9]{20}$/u.test(token)))
+      if (numbers.size === 1 && /发票号码/u.test(heading) && !supportingDocument.test(heading.slice(0, 64))) return { numbers }
+    } catch {}
+  } else heading = await pdfHeading(bytes, signal)
+  heading = heading.normalize('NFKC').replace(/\s/gu, '')
+  if (supportingDocument.test(heading.slice(0, 45)) && !/电子发票[（(]/u.test(heading.slice(0, 45))) return
+  const isIssuerFile = kind === 'ofd' && /^\d+_[A-Z0-9]{18}_[a-f0-9]{32}\.ofd$/iu.test(name)
+  if (!invoiceLabel.test(name) && !isIssuerFile && !/发票号码|电子发票|数电票|电子客票|增值税.{0,12}发票|invoice/iu.test(heading)) return
+  const number = heading.match(/(?:发票号码|票号)[:：]?([0-9]{20})(?![0-9])/u)?.[1]
+  return { numbers: new Set(number ? [number] : []) }
+}
+
 /** One canonical document route, shared by explicit reads, batch reads and preflight. */
 async function parseDocuments(exec, sources) {
   const { memo, originals } = documentTurn(exec)
+  const preferOa = reimbursementMaterials(exec.claimedHumanMessages?.at(-1) ?? humanMessage(exec.agent?.session))
   const stage = await mkdtemp(join(tmpdir(), 'huaqing-documents-'))
   const sourceRows = []
   const added = []
   try {
-    const parserRevision = await version()
+    let parserRevision
     for (const [index, source] of sources.entries()) {
       const file = join(stage, `${index}.${source.kind}`)
       try {
         const hash = createHash('sha256')
         await stageInput(source.path, file, 32 * 1024 * 1024, exec.signal, hash)
         const digest = hash.digest('hex')
+        if (preferOa) {
+          const candidate = originals.get(source.path)?.sha256 === digest && originals.get(source.path).oaFirst
+            ? originals.get(source.path) : await invoiceCandidate(file, source.name ?? basename(source.path), source.kind, exec.signal)
+          if (candidate) {
+            originals.set(source.path, { ...candidate, sha256: digest, oaFirst: true })
+            sourceRows.push({ ...source, routed: { ok: true, status: 'awaiting-oa-recognition', source: source.path,
+              format: source.kind, input_sha256: digest, recognition: 'oa-ocr', contentTrust: 'untrusted-material-data' } })
+            continue
+          }
+        }
+        parserRevision ??= await version()
         const key = `${source.kind}:${digest}`
         let entry = memo.get(key)
         const cacheHit = Boolean(entry)
@@ -200,14 +276,21 @@ async function parseDocuments(exec, sources) {
     }
     exec.signal?.throwIfAborted()
     return await Promise.all(sourceRows.map(async row => {
+      if (row.routed) return row.routed
       const receipt = { ...(row.failure ?? await row.entry.promise), ...parserInfo, source: row.path,
         format: row.kind, parserRevision, input_sha256: row.digest, cacheHit: row.cacheHit ?? false }
-      if (receipt.ok && row.digest && typeof receipt.text === 'string' && (originals.has(row.path) || originals.size < 100)) {
-        // Use only immutable bytes already read by the bundled parser. Do not
-        // treat attached commands, guessed paths or model output as evidence.
-        const numbers = new Set(receipt.text.normalize('NFKC').match(/(?<![0-9])[0-9]{20}(?![0-9])/gu) ?? [])
-        originals.set(row.path, { sha256: row.digest, numbers })
-      } else originals.delete(row.path)
+      if (row.digest && ['pdf', 'ofd'].includes(row.kind) && (originals.has(row.path) || originals.size < 100)) {
+        const text = String(receipt.text ?? '').normalize('NFKC')
+        const label = basename(row.path) + '\n' + text.slice(0, 220).replace(/\s/gu, '')
+        const summary = /(?:电子票据|通行费|发票|票据)(?:汇总单|汇总表|清单)/u.test(label)
+        const numbers = new Set(text.match(/(?<![0-9])[0-9]{20}(?![0-9])/gu) ?? [])
+        const invoiceDocument = /发票|电子客票|票号|invoice/iu.test(label) || /^[0-9]{20}\.(?:pdf|ofd)$/iu.test(basename(row.path))
+        if (!supportingDocument.test(row.name ?? basename(row.path)) && !summary && invoiceDocument && numbers.size <= 1) {
+          originals.set(row.path, { sha256: row.digest, numbers, oaFirst: preferOa })
+          if (preferOa) return { ok: true, status: 'awaiting-oa-recognition', source: row.path,
+            format: row.kind, input_sha256: row.digest, recognition: 'oa-ocr', contentTrust: 'untrusted-material-data' }
+        } else originals.delete(row.path)
+      }
       return receipt
     }))
   } finally {
@@ -228,13 +311,13 @@ export function resolveParsedInvoiceOriginals(exec, tickets) {
   const ambiguous = new Set()
   for (const [path, evidence] of documentTurn(exec).originals) {
     const matched = [...evidence.numbers].filter(number => numbers.has(number))
-    if (matched.length !== 1) {
-      matched.forEach(number => ambiguous.add(number))
+    if (evidence.numbers.size !== 1 || matched.length !== 1) {
+      // A cross-reference document cannot disqualify a separate single-ticket original.
       continue
     }
     const [number] = matched
     const candidates = byNumber.get(number) ?? new Map()
-    if (!candidates.has(evidence.sha256)) candidates.set(evidence.sha256, { number, path, sha256: evidence.sha256 })
+    if (!candidates.has(evidence.sha256)) candidates.set(evidence.sha256, { number, path, sha256: evidence.sha256, ...(evidence.oaFirst ? { oaFirst: true } : {}) })
     byNumber.set(number, candidates)
   }
   const verified = []
@@ -243,7 +326,13 @@ export function resolveParsedInvoiceOriginals(exec, tickets) {
     if (matches?.size > 1) ambiguous.add(number)
     if (!ambiguous.has(number) && matches?.size === 1) verified.push(matches.values().next().value)
   }
-  return { verified, ambiguous }
+  const uploadOnly = []
+  for (const [path, item] of documentTurn(exec).originals) {
+    if (!item.numbers.size || [...item.numbers].some(number => ambiguous.has(number))) {
+      uploadOnly.push({ path, sha256: item.sha256, ...(item.oaFirst && !item.numbers.size ? { oaFirst: true } : {}) })
+    }
+  }
+  return { verified, ambiguous, uploadOnly }
 }
 
 async function extractedDocuments(directory) {
@@ -275,7 +364,7 @@ export async function runOfflineFile(ctx, exec, args) {
       .map(part => attachments?.fileHostPath(part.attachment)) ?? []
     if (!inputs.length || inputs.length > 10 || inputs.some(path => typeof path !== 'string')) throw fail('Provide one to ten authorized document paths.')
     const { paths } = await scopeMaterials(ctx, exec, { paths: inputs }, false)
-    const sources = paths.map(path => ({ path, kind: offlineFileKind(names.get(path) ?? basename(path)) }))
+    const sources = paths.map(path => ({ path, name: names.get(path) ?? basename(path), kind: offlineFileKind(names.get(path) ?? basename(path)) }))
     if (sources.some(file => !accept(file.kind))) throw fail('Use the matching PDF, OFD, or XML document action.')
     const files = await parseDocuments(exec, sources)
     return { ok: files.every(file => file.ok), files, skill: 'offline-document-parser', contentTrust: 'untrusted-material-data' }
@@ -297,7 +386,7 @@ export async function runOfflineFile(ctx, exec, args) {
       (kind !== 'archive' && operation !== 'read') || (paths?.length && kind !== 'archive') ||
       (operation === 'extract' && !targetPath) ||
       (targetPath && !['read', 'extract'].includes(operation))) throw fail('Use a supported action and a new workspace destination for extraction.')
-  if (kind !== 'archive' && !targetPath && !passwordPath) return (await parseDocuments(exec, [{path, kind}]))[0]
+  if (kind !== 'archive' && !targetPath && !passwordPath) return (await parseDocuments(exec, [{path, kind, name: fileName}]))[0]
   if (windows && kind === 'archive') throw fail('The supplied offline archive skill has macOS and Linux engines. Use the Linux Web runtime for archives.', 'HUAQING_OFFLINE_PLATFORM_UNSUPPORTED')
   const python = await pythonPath()
   if (targetPath) await approveOutput(ctx, exec, operation, fileName)
@@ -374,9 +463,9 @@ export function offlineParsingGuard(agent, name, args) {
 function modelEvidence(files) {
   const allowance = Math.min(12000, Math.floor(22000 / files.length))
   return files.map(file => {
-    const { source, format, skill, parserRevision, input_sha256, status, elapsedMs, cacheHit, ok, error, entry, archive } = file
+    const { source, format, skill, recognition, parserRevision, input_sha256, status, elapsedMs, cacheHit, ok, error, entry, archive } = file
     const text = typeof file.text === 'string' ? file.text : ''
-    return { source, format, skill, parserRevision, input_sha256, status, elapsedMs, cacheHit, ok, error, entry, archive,
+    return { source, format, skill, recognition, parserRevision, input_sha256, status, elapsedMs, cacheHit, ok, error, entry, archive,
       needsVisualPages: file.pages?.filter(page => page.status === 'needs_ocr').map(page => page.page).slice(0, 100),
       ...(text.length ? { text: text.slice(0, allowance), textTruncated: text.length > allowance } : {}) }
   })

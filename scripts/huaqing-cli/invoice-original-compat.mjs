@@ -36,6 +36,8 @@ export async function prepareInvoiceOriginalCompatibility(root) {
     ['expense-workflow', 'ac29db835729dc8cdc9e55d14c3493911f20a0a29ab1ca6743a75ab8d7c65b28', "await tracker.step('workflow-link',", 'await ensureInvoicesAvailable(client, lockedOperator, desired.invoices, target);']
   ]) await patch('compat/oa-expense/' + file + '.js', sha, [checkImport, [seam, check + '\n                        ' + seam]])
   await patch('providers/oa/attachment-format.js', 'd12d7d8542affd27946579e1c47787b51f1ea343531f06e2b4c55b1a388f0260', [
+    ["pdf: 'application/pdf',", "pdf: 'application/pdf', ofd: 'application/ofd',"],
+    ['(pdf|docx?)', '(pdf|ofd|docx?)'],
     ['export function hasWordPackageSignature(bytes) {', `export function hasWordPackageSignature(bytes) { return hasZipParts(bytes, ['[Content_Types].xml', 'word/document.xml']); }
 export function hasOfdPackageSignature(bytes) { return hasZipParts(bytes, ['OFD.xml']); }
 function hasZipParts(bytes, parts) {`],
@@ -43,11 +45,11 @@ function hasZipParts(bytes, parts) {`],
   ])
   await patch('providers/oa/attachments.js', '5dca6ec3076b8c7392537d99b6a693dab73c841e7ab500673042afc965b53cc8', [
     ['import { hasWordBinarySignature,', 'import { hasOfdPackageSignature, hasWordBinarySignature,'],
+    ["document: 'PDF, DOC or DOCX attachments'", "document: 'PDF, OFD, DOC or DOCX attachments'"],
+    ["inspect: 'PDF, DOC, DOCX, PNG or JPEG materials'", "inspect: 'PDF, OFD, DOC, DOCX, PNG or JPEG materials'"],
     ["const formats = { pdf: ['application/pdf'],", "const formats = { pdf: ['application/pdf', 'application/ofd'],"],
     ["const formatLabels = { pdf: 'PDF attachments'", "const formatLabels = { pdf: 'PDF or OFD invoice originals'"],
-    ["    if (/\\.png$/iu.test(name))", "    if (/\\.ofd$/iu.test(name)) return 'application/ofd';\n    if (/\\.png$/iu.test(name))"],
     ["    if (mediaType === 'application/pdf')", "    if (mediaType === 'application/ofd') return hasOfdPackageSignature(bytes);\n    if (mediaType === 'application/pdf')"],
-    ["if (documents.some(type => type === mediaType))", "if (documents.some(type => type === mediaType) || mediaType === 'application/ofd')"],
     ["if (!file || file.type !== 'application/pdf')", "if (!file || !['application/pdf', 'application/ofd'].includes(file.type))"]
   ])
   await patch('providers/oa/transport.js', '4f6a599889504961e6416a21589921cd08119da9df505ec56babd71d4c3ff694', [
@@ -60,15 +62,39 @@ function hasZipParts(bytes, parts) {`],
     ["!exact(data.fileType, /^\\.?pdf$/iu)", "data.fileType.replace(/^\\./u, '').toLowerCase() !== expected"],
     ["fileType: 'pdf', ocrMap: data.ocrMap", "fileType: expected, ocrMap: data.ocrMap"]
   ])
+  // A validated OCR preview can survive a later admission failure without
+  // exposing the raw response or converting an uncertain write into success.
+  await patch('runtime/errors.js', 'ad7114023940efe66058bbf1da63ed4b68acd2ddd49eccd590645ba9da58c8d1', [
+    ['const upstreamErrors = new WeakMap();', `const upstreamErrors = new WeakMap();
+const invoicePreviews = new WeakMap();
+export function retainInvoicePreview(error, { number, date, buyer, totalAmount }) {
+    invoicePreviews.set(error, Object.freeze({ number, date, buyer, totalAmount }));
+}
+export function readInvoicePreview(error) { return invoicePreviews.get(error); }`]
+  ])
+  await patch('runtime/envelope.js', 'af83f5517d51a0a050b2fbaee9ccc7a9430335e5c2d9ecef0d37c64173d4d80b', [
+    ['import { publicError,', 'import { readInvoicePreview, publicError,'],
+    ['...(failure.hint ?', '...(readInvoicePreview(failure) ? { recognizedInvoice: readInvoicePreview(failure) } : {}), ...(failure.hint ?'],
+    ['upstreamError: upstreamErrorSchema, details:', `recognizedInvoice: { type: 'object', additionalProperties: false, required: ['number', 'date', 'buyer', 'totalAmount'],
+                properties: { number: { type: 'string' }, date: { type: 'string' }, buyer: { type: 'string' }, totalAmount: { type: 'string' } } },
+            upstreamError: upstreamErrorSchema, details:`]
+  ])
   await patch('compat/oa-expense/expense-invoice.js', 'dff03a55e27d5fa6b7c6d328143b80464cc907e73b2fb2d50aea3a6d31a212bd', [
+    ['import { CliError }', 'import { CliError, retainInvoicePreview }'],
+    ['catch { /* Keep conservative ownership and the original acknowledged IDs. */ }',
+      `catch { /* Keep conservative ownership and the original acknowledged IDs. */ }
+                    if (original && facts && failure instanceof RecoveryError && failure.summary.steps.some(step =>
+                        step.stepId === 'invoice-preview' && step.status === 'succeeded' && step.objectId === hashWriteInput(facts)))
+                        retainInvoicePreview(failure, facts);`],
+    ["priorSummary = TrackedExecution.status(local, scope, { executionId: prior.executionId });",
+      "priorSummary = TrackedExecution.status(local, scope, { executionId: prior.executionId });\n                if (original && action === 'direct' && prior.status === 'succeeded') action = 'reconcile';"],
     ['client.state.confirmInvoiceAdmissionResources(client.scope, prior.executionId, value.targetRequestId, infoId);',
       "if (prior.status !== 'succeeded') client.state.confirmInvoiceAdmissionResources(client.scope, prior.executionId, value.targetRequestId, infoId);"],
-    ['sha256: materialSchema.properties.sha256 } };', 'sha256: materialSchema.properties.sha256, expected: invoiceMatchInputSchema } };'],
+    ['sha256: materialSchema.properties.sha256 } };', 'sha256: materialSchema.properties.sha256, expected: invoiceMatchInputSchema, expectedNumber: invoiceMatchInputSchema.properties.number } };'],
     [",\n    if: { properties: { material: originalSchema } }, then: { properties: { expenseType: { const: 'home-travel' } }, required: ['expenseType'] }", ""],
-    ["    return structuredClone(value);", "    if ('source' in value.material && value.expenseType !== 'home-travel' && !value.material.expected) throw new CliError('OA_EXPENSE_INVOICE_FACTS_UNRESOLVED', 'Ordinary invoice originals need expected source facts.', { exitCode: 2 });\n    return structuredClone(value);"],
     ['/\\.pdf$/iu.test(value.material.path)', '/\\.(?:pdf|ofd)$/iu.test(value.material.path)'],
     ['facts = provider.readPreviewFacts(preview);', `facts = provider.readPreviewFacts(preview);
-                                if (value.material.expected && hashWriteInput(facts) !== hashWriteInput(value.material.expected)) {
+                                if (value.material.expectedNumber && facts.number !== value.material.expectedNumber || value.material.expected && hashWriteInput(facts) !== hashWriteInput(value.material.expected)) {
                                     throw new CliError('OA_INVOICE_FACT_MISMATCH', 'OA recognition did not match the expected invoice number, date, buyer and amount.', { exitCode: 6 });
                                 }`]
   ])

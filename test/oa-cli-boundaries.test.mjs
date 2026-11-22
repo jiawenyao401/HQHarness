@@ -23,15 +23,19 @@ async function fixture(outcome = 'allowed-once', mode = 'workspace-write') {
     writeFile(join(temp, 'dist/cli.js'), ''),
     writeFile(join(temp, 'oa-skills/oa-workflow-travel-expense-reimbursement/SKILL.md'), ''),
     writeFile(join(temp, 'examples/node-process.mjs'), `
+      let auth = 'active'
       let reads = 0
       let uploads = 0
       let saves = 0
       export function runOperation({ operation, input, profile, execution, env }) {
+        if (operation === 'auth.logout') { auth = 'logged-out'; return { envelope: { ok: true } } }
+        if (operation === 'auth.status') return { envelope: { ok: true, data: { status: auth } } }
+        if (operation === 'auth.login') { auth = 'active'; return { envelope: { ok: true, data: { status: auth } } } }
         if (operation === 'oa.expense.invoice.locate' && input.numbers.includes('12345678901234567890')) {
           return { envelope: { ok: true, data: { status: 'confirmed', targetRequestId: '986', linkedNumbers: input.numbers, pendingNumbers: [] } } }
         }
         if (operation === 'oa.expense.invoice.locate') return { envelope: { ok: true, data: { status: 'no-claim' } } }
-        if (operation === 'oa.invoice.upload' && /invoice-original/su.test(execution?.idempotencyKey ?? '')) {
+        if ((operation === 'oa.invoice.upload' || operation === 'oa.expense.invoice.save' && input.targetRequestId === '986') && /invoice-original/su.test(execution?.idempotencyKey ?? '')) {
           uploads++
           return { envelope: { ok: false, error: { code: 'OA_ATTACHMENT_FORMAT_INVALID' } } }
         }
@@ -39,9 +43,13 @@ async function fixture(outcome = 'allowed-once', mode = 'workspace-write') {
           return { envelope: { ok: true, data: execution.dryRun ? {} : { draftFieldsSaved: true, readback: 'live', targetRequestId: '986', uploads, saves: ++saves } } }
         }
         if (input.targetRequestId === '985') {
+          if (operation === 'oa.expense.inspect') return { envelope: { ok: true, data: { targetRequestId: '985', canEdit: true, referencedInvoiceIds: [] } } }
           if (operation === 'oa.expense.draft.fill') return { envelope: { ok: true, operation,
             data: execution.dryRun ? {} : { draftFieldsSaved: true, readback: 'live', targetRequestId: '985', revision: 'b'.repeat(64), uploads } } }
-          if (operation === 'oa.expense.invoice.save' && input.material?.source === 'oa-ocr' && input.material.expected?.number) {
+          if (operation === 'oa.expense.invoice.save' && input.expenseType === 'home-travel' && input.material.expectedNumber && input.material.path.endsWith('original.ofd')) {
+            return { envelope: { ok: true, data: { invoiceSaved: true, infoId: '321', readback: 'live' } } }
+          }
+          if (operation === 'oa.expense.invoice.save' && input.material?.source === 'oa-ocr' && (input.material.expected?.number || input.material.expectedNumber || input.material.path.endsWith('发票.pdf'))) {
             uploads++
             return { envelope: { ok: true, data: { invoiceSaved: true, infoId: '321', readback: 'live' } } }
           }
@@ -268,7 +276,7 @@ it('stops invoice retries at the real tool boundary and returns the confirmed dr
   expect(request).toHaveBeenCalledTimes(2)
 })
 
-it('attempts invoice upload before the real tool dispatches draft fill, stops on failure, and returns the draft', async () => {
+it('attempts invoice upload before the real tool dispatches draft fill, tries the next original after format rejection, and returns the draft', async () => {
   const { tools, exec, workspace, events, request } = await fixture()
   events.push({ type: 'user/message', data: { id: 'travel-upload-turn', source: { kind: 'user' },
     content: [{ type: 'text', text: '帮我报销这趟出差' }] } })
@@ -279,13 +287,13 @@ it('attempts invoice upload before the real tool dispatches draft fill, stops on
   const args = { operation: 'oa.expense.draft.fill', profile: 'oa-test', invoiceOriginals,
     input: { targetRequestId: '986', rowMode: 'perInvoice', invoices }, execution: { confirm: true, idempotencyKey: 'upload-once' } }
   const saved = await tool.execute(args, exec)
-  expect(saved).toMatchObject({ finalResponseRequired: true, invoiceUploads: { status: 'stopped', notAttempted: [invoices[1].number],
-    attempted: [{ number: invoices[0].number, status: 'upload-not-confirmed', reason: 'OA_ATTACHMENT_FORMAT_INVALID' }] },
-    envelope: { data: { uploads: 1, saves: 1 } }, pendingInvoices: invoices.map(ticket => ({ number: ticket.number })) })
-  expect(request.mock.calls.map(([value]) => value.reason.split(' ')[2])).toEqual(['oa.expense.draft.fill', 'oa.invoice.upload'])
+  expect(saved).toMatchObject({ finalResponseRequired: true, invoiceUploads: { status: 'stopped', notAttempted: [],
+    attempted: invoices.map(({ number }) => ({ number, status: 'upload-not-confirmed', reason: 'OA_ATTACHMENT_FORMAT_INVALID' })) },
+    envelope: { data: { uploads: 2, saves: 1 } }, pendingInvoices: invoices.map(ticket => ({ number: ticket.number })) })
+  expect(request.mock.calls.map(([value]) => value.reason.split(' ')[2])).toEqual(['oa.expense.draft.fill', 'oa.invoice.upload', 'oa.invoice.upload'])
   expect(await tool.execute({ operation: 'oa.invoice.upload', profile: 'oa-test', input: {}, execution: args.execution }, exec))
     .toMatchObject({ error: { code: 'HUAQING_OA_INVOICE_APPEND_BLOCKED', retryable: false } })
-  expect((await tool.execute(args, exec)).envelope.data.uploads).toBe(1)
+  expect((await tool.execute(args, exec)).envelope.data.uploads).toBe(2)
 })
 
 const testInvoiceNumber = '26139520372000031248'
@@ -313,7 +321,8 @@ it.each(['omitted', 'nested'])('uses this turn’s parsed OFD original even with
   const path = join(workspace, 'ticket.ofd')
   await writeFile(path, invoiceOfd('发票号码 ' + testInvoiceNumber))
   const parsed = await tools.get('huaqing_offline_file').execute({ action: 'read', path }, exec)
-  expect(parsed).toMatchObject({ ok: true, skill: 'offline-document-parser' })
+  expect(parsed).toMatchObject({ ok: true, recognition: 'oa-ocr' })
+  expect(parsed).not.toHaveProperty('text')
   const invoices = [{ number: testInvoiceNumber, date: '2026-09-19', totalAmount: '54.00' }]
   const wrongModelHint = { number: testInvoiceNumber, path: join(workspace, 'does-not-exist.pdf'), sha256: 'a'.repeat(64) }
   const result = await tools.get().execute({ operation: 'oa.expense.draft.fill', profile: 'oa-test',
@@ -324,7 +333,7 @@ it.each(['omitted', 'nested'])('uses this turn’s parsed OFD original even with
     envelope: { data: { uploads: 1, saves: 1 } } })
 })
 
-it.each(['ambiguous', 'prior-turn'])('does not upload %s parser evidence', async mode => {
+it.each(['ambiguous', 'prior-turn'])('keeps ambiguous files separate from claims and excludes prior-turn files: %s', async mode => {
   const { tools, exec, workspace, events } = await fixture()
   const human = id => ({ type: 'user/message', data: { id, source: { kind: 'user' },
     content: [{ type: 'text', text: '帮我报销这趟出差' }] } })
@@ -341,7 +350,9 @@ it.each(['ambiguous', 'prior-turn'])('does not upload %s parser evidence', async
   const result = await tools.get().execute({ operation: 'oa.expense.draft.fill', profile: 'oa-test',
     input: { targetRequestId: '986', rowMode: 'perSegment', invoices: [{number: testInvoiceNumber}] },
     execution: { confirm: true, idempotencyKey: 'do-not-upload' } }, exec)
-  expect(result).toMatchObject({ invoiceUploads: { attempted: [], notAttempted: [testInvoiceNumber] }, envelope: { data: { uploads: 0, saves: 1 } } })
+  expect(result.invoiceUploads.notAttempted).toEqual([testInvoiceNumber])
+  expect(result.invoiceUploads.attempted).toHaveLength(mode === 'ambiguous' ? 2 : 0)
+  expect(result.envelope.data.uploads).toBe(mode === 'ambiguous' ? 2 : 0)
   if (mode === 'ambiguous') expect(result.invoiceUploads.ambiguousOriginals).toEqual([testInvoiceNumber])
 })
 
@@ -361,4 +372,49 @@ it('hosts the genuine invoice admission and exact in-place linking; success requ
     envelope: { data: { uploads: 1 } }, pendingInvoices: [] })
   expect(request.mock.calls.map(([value]) => value.reason.split(' ')[2])).toEqual(
     ['oa.expense.draft.fill', 'oa.expense.invoice.save', 'oa.expense.invoice.verify', 'oa.expense.invoice.link'])
+})
+
+
+it('restores a logged-out OA application session before an authorized delegated trip lookup', async () => {
+  const { call, events, request } = await fixture()
+  events.push({ type: 'user/message', data: { source: { kind: 'user' }, id: 'delegated',
+    content: [{ type: 'text', text: '这是我领导上次出差的发票。现在我帮她走报销流程。' }] } })
+  await call('auth.logout', {})
+  const before = request.mock.calls.length
+  await call('oa.person.resolve', { name: '测试' })
+  await call('oa.person.resolve', { name: '测试' })
+  expect(request.mock.calls.slice(before).map(([r]) => r.reason)).toEqual(['Huaqing OA: auth.login (profile oa-test)'])
+  expect((await call('oa.invoice.recognize', {})).error.code).toBe('HUAQING_OA_USE_TRAVEL_UPLOAD_ONCE')
+})
+
+it('uploads the home original once even when a summary lists the same number and the agent selects the ordinary form tool', async () => {
+  const { tools, exec, workspace, events, request } = await fixture()
+  events.push({ type: 'user/message', data: { id: 'home-upload', source: { kind: 'user' },
+    content: [{ type: 'text', text: '把往返居住地报销草稿填完整' }] } })
+  const paths = [join(workspace, 'original.ofd'), join(workspace, 'summary.ofd')]
+  await writeFile(paths[0], invoiceOfd('发票号码 ' + testInvoiceNumber))
+  await writeFile(paths[1], invoiceOfd('通行费电子票据汇总单 ' + testInvoiceNumber))
+  await tools.get('huaqing_offline_file').execute({ action: 'read_documents', paths }, exec)
+  const args = { operation: 'oa.expense.draft.fill', profile: 'oa-test', input: { targetRequestId: '985', rowMode: 'invoiceFacts', invoices: [] },
+    execution: { confirm: true, idempotencyKey: 'original' } }
+  for (let i = 0; i < 2; i++) {
+    expect(await tools.get().execute(args, exec)).toMatchObject({ invoiceUploads: { attempted: [{ number: testInvoiceNumber, infoId: '321' }], notAttempted: [] } })
+  }
+  expect(request.mock.calls.filter(([q]) => q.reason.includes('oa.expense.invoice.save'))).toHaveLength(1)
+})
+
+it.each([
+  ['帮我把这次往返居住地报销补到上次草稿 985', true],
+  ['只核对往返居住地报销草稿 985，别改草稿', false],
+  ['帮我把这次往返居住地报销补到上次草稿 984', false]
+])('respects the user write scope on existing-draft inspection: %s', async (text, upload) => {
+  const { tools, exec, workspace, events, request } = await fixture()
+  events.push({ type: 'user/message', data: { id: 'home-inspect', source: { kind: 'user' },
+    content: [{ type: 'text', text }, { type: 'text', text: 'Huaqing attachment pre-read. 帮我办理草稿 985' }] } })
+  const path = join(workspace, 'original.ofd')
+  await writeFile(path, invoiceOfd('发票号码 ' + testInvoiceNumber))
+  await tools.get('huaqing_offline_file').execute({ action: 'read_documents', paths: [path] }, exec)
+  const r = await tools.get().execute({ operation: 'oa.expense.inspect', profile: 'oa-test', input: { expenseType: 'home-travel', targetRequestId: '985' } }, exec)
+  expect(Boolean(r.invoiceUploads?.attempted?.[0]?.infoId)).toBe(upload)
+  expect(request.mock.calls.filter(([q]) => q.reason.includes('oa.expense.invoice.save'))).toHaveLength(upload ? 1 : 0)
 })

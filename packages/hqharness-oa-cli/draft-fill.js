@@ -35,8 +35,21 @@ export async function createDraftFill(root) {
     expectedReimbursementTotal: input.expectedTotal
   })
   function parse(raw) {
-    if (!validateSchema(raw)) invalid()
-    const input = structuredClone(raw), ledger = checkedLedger(input)
+    if (!validateSchema(raw)) {
+      const errors = validateSchema.errors.filter(err => err.keyword !== 'if').slice(0, 4)
+      const fields = errors.map(err => [err.instancePath || '/', err.message, err.params.missingProperty ?? err.params.additionalProperty].filter(Boolean).join(' '))
+      throw new CliError('OA_DRAFT_FILL_INPUT_INVALID', 'Draft field validation: ' + fields.join(', '), { exitCode: 6 })
+    }
+    const input = structuredClone(raw)
+    if (input.rowMode === 'invoiceFacts') {
+      const tickets = input.invoices
+      if (new Set(tickets.map(t => t.number)).size !== tickets.length ||
+          tickets.some(t => !calendar(t.date) || invoiceDescription(t).length > 100 ||
+            cents(t.claimedAmount) <= 0n || cents(t.claimedAmount) > cents(t.totalAmount)) ||
+          tickets.reduce((sum, t) => sum + cents(t.claimedAmount), 0n) !== cents(input.expectedTotal)) invalid()
+      return input
+    }
+    const ledger = checkedLedger(input)
     const perSegment = input.rowMode === 'perSegment'
     if (perSegment) validateSegments(input)
     else {
@@ -133,6 +146,12 @@ export async function createDraftFill(root) {
     const dataDetails = []
     const content = (name, value, dataIndex) => dataDetails.push({ fieldId: mapping[name].fieldId, ...(dataIndex ? { dataIndex } : {}), content: value })
     const options = (name, value, dataIndex) => dataDetails.push({ fieldId: mapping[name].fieldId, dataIndex, dataOptions: value })
+    input.invoices.forEach((invoice, i) => {
+      content('invoiceDate', invoice.date, i + 1)
+      content('invoiceAmount', invoice.claimedAmount, i + 1)
+      content('description', invoiceDescription(invoice), i + 1)
+    })
+    if (input.rowMode === 'invoiceFacts') return { formId: expenseFormId, module: 'workflow', dataDetails }
     const ledger = checkedLedger(input)
     content('totalAmount', ledger.reimbursementTotal)
     const payments = input.payments ?? []
@@ -156,11 +175,6 @@ export async function createDraftFill(root) {
         subsidyAmount: amounts.subsidy, rowTotal: amounts.total, note })) {
         if (value !== undefined) content(name, value, row)
       }
-    })
-    input.invoices.forEach((invoice, i) => {
-      content('invoiceDate', invoice.date, i + 1)
-      content('invoiceAmount', invoice.claimedAmount, i + 1)
-      content('description', invoiceDescription(invoice), i + 1)
     })
     if (dataDetails.length > 1000) invalid()
     return { formId: expenseFormId, module: 'workflow', dataDetails }
@@ -216,6 +230,7 @@ export async function createDraftFill(root) {
       const rows = new Map(current.rows.map(row => [key(row), row]))
       for (const row of patch.dataDetails) {
         const old = rows.get(key(row)), definition = Object.values(mapping).find(field => field.fieldId === row.fieldId)
+        if (input.rowMode === 'invoiceFacts' && old?.content && old.content !== row.content) invalid('OA_DRAFT_FILL_TARGET_CONFLICT')
         rows.set(key(row), { ...old, ...row, subFormId: definition.subFormId, dataIndex: row.dataIndex ?? null, dataOptions: row.dataOptions ?? [], content: row.content ?? null })
       }
       verify({ rows: [...rows.values()] }, patch)
@@ -229,7 +244,7 @@ export async function createDraftFill(root) {
   }
   const result = (input, execution, readback, dryRun, observation) => ({ targetRequestId: input.targetRequestId, execution, readback, dryRun,
     draftFieldsSaved: readback !== 'not-run', preservedFieldsMatched: readback === 'live' ? true : null,
-    revision: observation?.revision ?? null, ...(input.rowMode ? { rowMode: input.rowMode, expenseRowCount: input.rowMode === 'perSegment' ? input.segments.length : input.invoices.length } : {}), invoiceCount: input.invoices.length, totalAmount: input.expectedTotal,
+    revision: observation?.revision ?? null, ...(input.rowMode ? { rowMode: input.rowMode, expenseRowCount: input.rowMode === 'invoiceFacts' ? 0 : input.rowMode === 'perSegment' ? input.segments.length : input.invoices.length } : {}), invoiceCount: input.invoices.length, totalAmount: input.expectedTotal,
     invoiceEntitiesLinked: false, readyToSubmit: false, businessComplete: false })
   return { parse, form, verify, preserved,
     run: (action, raw, context, executionId) => runExpenseDraftPatch({ operation: draftFillOperation.id, errorPrefix: 'OA_DRAFT_FILL',

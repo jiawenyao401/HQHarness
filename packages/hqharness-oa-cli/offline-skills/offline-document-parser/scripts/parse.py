@@ -110,6 +110,45 @@ def parse_pdf(data, password_file):
         logger.handlers, logger.propagate, logger.level = previous
 
 
+def normalize_font_aliases(page):
+    # Some electronic tickets reference one embedded stream twice. Resolve only
+    # identical indirect references in memory; the original bytes remain intact.
+    from pypdf.generic import DictionaryObject, IndirectObject
+    pending = [page.get("/Resources")]
+    visited = set()
+    changed = False
+    while pending:
+        ref = pending.pop()
+        if not ref:
+            continue
+        resources = ref.get_object()
+        if not isinstance(resources, DictionaryObject) or id(resources) in visited:
+            continue
+        visited.add(id(resources))
+        fonts = resources.get("/Font")
+        for font_ref in fonts.get_object().values() if fonts else ():
+            font = font_ref.get_object()
+            descendants = font.get("/DescendantFonts")
+            related_fonts = [font]
+            if descendants:
+                related_fonts.extend(item.get_object() for item in descendants.get_object())
+            for related in related_fonts:
+                desc_ref = related.get("/FontDescriptor")
+                if not desc_ref:
+                    continue
+                desc = desc_ref.get_object()
+                a, b = desc.get("/FontFile2"), desc.get("/FontFile3")
+                if isinstance(a, IndirectObject) and a == b and "/FontFile" not in desc:
+                    del desc["/FontFile2" if a.get_object().get("/Subtype") else "/FontFile3"]
+                    changed = True
+        objects = resources.get("/XObject")
+        for obj in objects.get_object().values() if objects else ():
+            form = obj.get_object()
+            if form.get("/Subtype") == "/Form":
+                pending.append(form.get("/Resources"))
+    return changed
+
+
 def read_pdf(data, password_file, warnings):
     from pypdf import PdfReader
     from pypdf.errors import DependencyError, PdfReadError
@@ -122,7 +161,13 @@ def read_pdf(data, password_file, warnings):
                 raise ParseError("PDF_PASSWORD", "PDF needs a valid password; use --password-file.")
         pages = []
         for i, page in enumerate(reader.pages, 1):
-            text = page.extract_text() or ""
+            try:
+                text = page.extract_text() or ""
+            except PdfReadError as exc:
+                if "More than one /FontFile" not in str(exc) or not normalize_font_aliases(page):
+                    raise
+                text = page.extract_text() or ""
+                warnings.append("Equivalent embedded font references normalized for text extraction.")
             status = "ok" if text.strip() else "needs_ocr"
             pages.append({"page": i, "status": status, "text": text})
             if status == "needs_ocr":

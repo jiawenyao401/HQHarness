@@ -34,19 +34,24 @@ export function createTravelInvoiceFinish() {
     uploadBeforeSave(session, turn, profile, input, originals, upload) {
       const state = profileState(session, turn, profile)
       if (!state) return undefined
-      if (state.uploads) return state.uploads
+      if (state.uploads) {
+        if (state.uploadTarget !== input.targetRequestId) return { status: 'target-changed', attempted: [], notAttempted: originals.map(file => file.number ?? file.sha256) }
+        return state.uploads
+      }
       if (state.conflict) return { status: 'blocked-by-earlier-conflict', attempted: [], notAttempted: originals.map(file => file.number) }
       if (!originals.length) return { status: 'no-verified-originals', attempted: [], notAttempted: input.invoices.map(ticket => ticket.number) }
+      state.uploadTarget = input.targetRequestId
       state.uploads = (async () => {
-        const attempted = [], deadline = Date.now() + 65_000
+        const attempted = [], deadline = Date.now() + 290_000
         const seen = new Set()
+        let originalsOnly = false
         for (const item of originals) {
           const remaining = deadline - Date.now()
           if (remaining <= 0) break
           if (seen.has(item.sha256)) continue
           seen.add(item.sha256)
           let result
-          try { result = await upload(item, remaining) } catch (error) {
+          try { result = await upload(item, remaining, originalsOnly) } catch (error) {
             result = { envelope: { error: { code: error?.code ?? 'HUAQING_OA_INVOICE_UPLOAD_NOT_CONFIRMED' } } }
           }
           const data = result?.envelope?.data
@@ -55,17 +60,27 @@ export function createTravelInvoiceFinish() {
             ['live', 'cached'].includes(data.readback))
           const uploaded = admitted || result?.envelope?.ok === true && typeof data?.fileId === 'string' && Boolean(data.fileId) &&
             ['acknowledged', 'cached', 'local-receipt'].includes(data.readback)
-          const uploadStep = data?.steps?.find(step => step.stepId === 'invoice-original-upload' && step.status === 'succeeded')
-          const fileReceived = Boolean(uploadStep?.objectId)
-          attempted.push({ number: item.number, status: admitted ? 'entity-confirmed' : uploaded ? 'receipt-returned' : fileReceived ? 'file-received-not-linked' : 'upload-not-confirmed',
-            ...(fileReceived ? { fileId: uploadStep.objectId, executionId: data.executionId } : {}),
+          const uploadStep = (data?.steps ?? data?.execution?.steps)?.find(step => step.stepId === 'invoice-original-upload' && step.status === 'succeeded')
+          const fileId = uploadStep?.objectId ?? data?.fileId
+          const executionId = data?.executionId ?? data?.execution?.executionId
+          const fileReceived = Boolean(fileId)
+          const facts = uploaded ? data?.facts : result?.envelope?.error?.recognizedInvoice
+          const number = facts?.number ?? item.number
+          attempted.push({ ...(number ? { number } : {}), ...(!item.number ? { sha256: item.sha256 } : {}), status: admitted ? 'entity-confirmed' : uploaded ? 'receipt-returned' : fileReceived ? 'file-received-not-linked' : 'upload-not-confirmed',
+            ...(fileReceived ? { fileId, ...(executionId ? { executionId } : {}) } : {}),
             ...(reused ? { source: 'existing-unused-entity' } : {}),
-            ...(admitted ? { infoId: data.infoId } : {}),
+            ...(admitted ? { infoId: data.infoId } : {}), ...(facts ? { facts } : {}),
             ...(uploaded ? {} : { reason: data?.failureCode ?? result?.envelope?.error?.code ?? 'HUAQING_OA_INVOICE_UPLOAD_NOT_CONFIRMED' }) })
-          if (!uploaded) break
+          if (!uploaded) {
+            const reason = data?.failureCode ?? result?.envelope?.error?.code ?? ''
+            if (result?.issue?.kind === 'aborted' || /APPROVAL|DENIED|FORBIDDEN|AUTH|LOGIN|TARGET_INVALID|CONTEXT_CHANGED/u.test(reason)) break
+            // After an uncertain admission or reservation, remaining distinct files
+            // may only use the original-upload endpoint; never retry the failed file.
+            if (!['OA_ATTACHMENT_FORMAT_INVALID', 'OA_INVOICE_FACT_MISMATCH'].includes(reason)) originalsOnly = true
+          }
         }
         return { status: attempted.length === originals.length && attempted.every(item => ['receipt-returned', 'entity-confirmed'].includes(item.status)) ? 'receipts-returned' : 'stopped',
-          attempted, notAttempted: input.invoices.map(ticket => ticket.number).filter(number => !attempted.some(item => item.number === number)) }
+          attempted, notAttempted: [...new Set([...input.invoices.map(ticket => ticket.number), ...originals.map(file => file.number ?? file.sha256)])].filter(key => !attempted.some(item => item.number === key || item.sha256 === key)) }
       })()
       return state.uploads
     },
@@ -100,23 +115,31 @@ export function createTravelInvoiceFinish() {
       if (operation === 'oa.expense.draft' && envelope.ok && data?.draftSaved && exactId(data.requestId)) {
         state.draft = { targetRequestId: data.requestId, workflowLink: result.workflowLink }
       }
-      if (operation === 'oa.expense.draft.fill' && ['perInvoice', 'perSegment'].includes(input.rowMode) && envelope.ok && data?.draftFieldsSaved &&
+      if (operation === 'oa.expense.draft.fill' && ['perInvoice', 'perSegment', 'invoiceFacts'].includes(input.rowMode) && envelope.ok && data?.draftFieldsSaved &&
           ['live', 'cached'].includes(data.readback) && exactId(data.targetRequestId)) {
         const linkedNumbers = new Set(result.invoiceAssociation?.linkedNumbers ?? [])
         const draft = { saved: true, targetRequestId: data.targetRequestId, workflowLink: result.workflowLink,
           pendingInvoices: input.invoices.filter(ticket => ticketNumber(ticket.number) && !linkedNumbers.has(ticket.number)).map(ticket => ({ number: ticket.number, date: ticket.date, amount: ticket.totalAmount })) }
         state.draft = draft
-        return { ...label(draft), finalResponseRequired: true, nextAction: draft.pendingInvoices.length ? terminal : '最终回复给出草稿链接和 OA 明细中已回读的发票关联数，不提交审批。',
+        const attempts = result.invoiceUploads?.attempted ?? []
+        const invoiceCounts = {
+          expected: input.invoices.length,
+          originalsWithReceipts: attempts.filter(a => a.source !== 'existing-unused-entity' &&
+            ['entity-confirmed', 'receipt-returned', 'file-received-not-linked'].includes(a.status)).length,
+          entitiesConfirmed: attempts.filter(a => a.status === 'entity-confirmed').length,
+          linkedOnForm: result.invoiceAssociation?.readback === 'live' ? linkedNumbers.size : 0
+        }
+        return { ...label(draft), invoiceCounts, finalResponseRequired: true, nextAction: draft.pendingInvoices.length ? terminal : '最终回复给出草稿链接和 OA 明细中已回读的发票关联数，不提交审批。',
           ...(state.conflict ? { conflictCheck: state.conflict } : {}), ...result }
       }
-      if (invoiceOperation(operation) && input.expenseType !== 'home-travel' && envelope.error?.code === 'OA_EXPENSE_RESOURCE_CONFLICT') {
+      if (invoiceOperation(operation) && envelope.error?.code === 'OA_EXPENSE_RESOURCE_CONFLICT') {
         if (!state.conflict) {
           // Set the stop flag before reading, so concurrent calls cannot check twice.
           const conflict = state.conflict = { state: 'not-confirmed' }
           const targetRequestId = state.conflictTarget = input.targetRequestId ?? state.draft?.targetRequestId
           const executionId = envelope.error.details?.executionId ?? data?.executionId
           const selector = typeof executionId === 'string' && executionId ? ['operations.status', { executionId }]
-            : exactId(targetRequestId) ? ['oa.expense.inspect', { targetRequestId }] : undefined
+            : exactId(targetRequestId) ? ['oa.expense.inspect', { targetRequestId, ...(input.expenseType === 'home-travel' ? { expenseType: 'home-travel' } : {}) }] : undefined
           if (selector) {
             conflict.operation = selector[0]
             try {

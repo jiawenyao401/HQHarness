@@ -339,17 +339,20 @@ it('uploads an original OFD through official OCR and links the real infoId to th
   const bytes = zipSync({ 'OFD.xml': strToU8('<OFD/>') })
   const path = join(resolve(oa.configPath, '..'), 'synthetic-original.ofd')
   await writeFile(path, bytes)
-  const receipt = await call('oa.expense.invoice.save', { targetRequestId: input.targetRequestId,
-    material: { kind: 'invoice', source: 'oa-ocr', path, sha256: createHash('sha256').update(bytes).digest('hex'),
-      expected: { number, buyer, date, totalAmount } } }, { confirm: true, idempotencyKey: 'official-ofd-admission' })
+  const original = { targetRequestId: input.targetRequestId,
+    material: { kind: 'invoice', source: 'oa-ocr', path, sha256: createHash('sha256').update(bytes).digest('hex') } }
+  const execution = { confirm: true, idempotencyKey: 'official-ofd-admission' }
+  const receipt = await call('oa.expense.invoice.save', original, execution)
   expect(receipt.envelope?.ok, JSON.stringify(receipt)).toBe(true)
-  expect(receipt.envelope.data).toMatchObject({ invoiceSaved: true, infoId, readback: 'live' })
+  expect(receipt.envelope.data).toMatchObject({ invoiceSaved: true, infoId, readback: 'live', facts: { number, buyer, date, totalAmount } })
+  const repeated = await call('oa.expense.invoice.save', original, execution)
+  expect(repeated.envelope?.data?.facts, JSON.stringify(repeated)).toEqual(receipt.envelope.data.facts)
   expect(draft.invoiceGateway.uploaded).toBe(1)
   const verified = await call('oa.expense.invoice.verify', { targetRequestId: input.targetRequestId, invoice: { infoId, number, buyer, date, totalAmount } },
     { confirm: true, idempotencyKey: 'verify-native-entity' })
   expect(verified.envelope?.ok, JSON.stringify(verified)).toBe(true)
   expect(verified.envelope.data.verificationObserved).toBe(true)
-  const filled = await call('oa.expense.draft.fill', { ...input, rowMode: 'perInvoice' }, { confirm: true, idempotencyKey: 'save-detail-rows' })
+  const filled = await call('oa.expense.draft.fill', { ...input, invoices: [{ ...ticket, ...receipt.envelope.data.facts }, ...input.invoices.slice(1)], rowMode: 'perInvoice' }, { confirm: true, idempotencyKey: 'save-detail-rows' })
   expect(filled.envelope?.ok, JSON.stringify(filled)).toBe(true)
   const linked = await call('oa.expense.invoice.link', { targetRequestId: input.targetRequestId, expectedRevision: filled.envelope.data.revision,
     mode: 'invoice-link', existingRowsOnly: true, invoices: [{ infoId, number, buyer, date, totalAmount, claimedAmount: ticket.claimedAmount, description: ticket.description }] },
@@ -381,3 +384,48 @@ it('uploads an original OFD through official OCR and links the real infoId to th
   expect(recovered.envelope?.data, JSON.stringify(recovered)).toMatchObject({ verificationObserved: true, infoId })
   expect(draft.invoiceGateway.uploaded).toBe(1)
 }, 45000)
+
+
+it('saves only invoice facts on the same draft when travel dates are unavailable', async () => {
+  const { call, input } = await fixture()
+  const fields = { targetRequestId: input.targetRequestId, expectedRevision: input.expectedRevision,
+    travelerId: input.travelerId, expectedTotal: '300.00', rowMode: 'invoiceFacts',
+    invoices: input.invoices.map(({ number, date, buyer, totalAmount, claimedAmount, description }) =>
+      ({ number, date, buyer, totalAmount, claimedAmount, description })) }
+  expect(() => extension.parse({ ...fields, expectedTotal: '299.99' })).toThrow()
+  expect(() => extension.parse({ ...fields, invoices: [fields.invoices[0], fields.invoices[0]] })).toThrow()
+  const patch = extension.form(extension.parse(fields))
+  expect(new Set(patch.dataDetails.map(c => c.fieldId))).toEqual(new Set([mapping.invoiceDate.fieldId, mapping.invoiceAmount.fieldId, mapping.description.fieldId]))
+  const r = await call('oa.expense.draft.fill', fields, { confirm: true, idempotencyKey: 'verified-invoices-only' })
+  expect(r.envelope?.data, JSON.stringify(r.envelope?.error)).toMatchObject({ invoiceCount: 2, expenseRowCount: 0, readback: 'live', preservedFieldsMatched: true })
+})
+
+
+it('uploads a genuine OFD supporting attachment and rejects a renamed file before dispatch', async () => {
+  const { call, oa } = await fixture()
+  const path = join(resolve(oa.configPath, '..'), 'support.ofd')
+  await writeFile(path, '%PDF-1.7')
+  const invalid = await call('oa.file.upload', { path }, { confirm: true, idempotencyKey: 'invalid-support' })
+  expect(invalid.envelope?.ok).toBe(false)
+  expect(oa.requests.filter(r => r.route === 'upload')).toHaveLength(0)
+  await writeFile(path, zipSync({ 'OFD.xml': strToU8('<OFD/>') }))
+  const actual = await call('oa.file.upload', { path }, { confirm: true, idempotencyKey: 'original-support' })
+  expect(actual.envelope?.ok, JSON.stringify(actual)).toBe(true)
+  expect(actual.envelope.data.fileId).toBe('OFD_SUPPORT')
+  expect(oa.requests.filter(r => r.route === 'upload')).toHaveLength(1)
+})
+
+it('returns validated OA preview fields even when later admission fails without claiming an entity', async () => {
+  const { draft, call, input, oa } = await fixture()
+  const { number, buyer, date, totalAmount } = input.invoices[0]
+  draft.invoiceGateway = { number, buyer, date, totalAmount, infoId: '9007199254740994111', failSave: true }
+  const bytes = zipSync({ 'OFD.xml': strToU8('<OFD/>') })
+  const path = join(resolve(oa.configPath, '..'), '发票.ofd')
+  await writeFile(path, bytes)
+  const report = await call('oa.expense.invoice.save', { targetRequestId: input.targetRequestId,
+    material: { kind: 'invoice', source: 'oa-ocr', path, sha256: createHash('sha256').update(bytes).digest('hex') } },
+    { confirm: true, idempotencyKey: 'preview-only' })
+  expect(report.envelope?.ok).toBe(false)
+  expect(report.envelope?.error?.recognizedInvoice, JSON.stringify(report)).toEqual({ number, buyer, date, totalAmount })
+  expect(draft.invoiceGateway.uploaded).toBe(1)
+})
