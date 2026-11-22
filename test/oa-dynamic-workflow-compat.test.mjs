@@ -13,7 +13,7 @@ it('builds the dynamic adapter from the immutable pinned CLI and refuses unknown
   const sha = async path => createHash('sha256').update(await readFile(path)).digest('hex')
   try {
     await x({ file: archive, cwd: root, strip: 1, filter: path => path.startsWith('package/dist/') })
-    const target = join(root, 'dist/providers/oa/workflow-draft.js')
+    const target = join(root, 'dist/providers/oa/workflow-resolve-form.js')
     const original = await readFile(target, 'utf8')
     const unrelated = join(root, 'dist/providers/oa/identity.js'), originalHash = await sha(unrelated)
     await writeFile(target, original + '\n// unknown change\n')

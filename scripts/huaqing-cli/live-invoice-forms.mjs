@@ -49,7 +49,7 @@ export async function findInvoiceForms(client, operator, ids, except) {
   for (const [workflowId, formId] of flows) {
     const seen = new Set()
     for (let page = 1; ; page++) {
-      const batch = await reader.mine({ workflowId, page, pageSize: 100 }, client.profile.connection)
+      const batch = await reader.requestList('mine', { workflowId, page, pageSize: 100 }, client.profile.connection)
       for (const item of batch.items) {
         if (seen.has(item.requestId)) invalid()
         seen.add(item.requestId)

@@ -133,7 +133,7 @@ export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
         const flow = workflows.find(flow => route === 'formInfo' ? flow.id === body.workflowId : flow.formId === url.searchParams.get('id'))
         if (!flow) return send(404)
         if (route === 'fields') return send(200, { errcode: 0, formFields: flow.fields.filter(field => field.delete !== true) })
-        return send(200, { errcode: 0, mainFormList: [{ id: flow.formId, module: 'workflow' }],
+        return send(200, { errcode: 0, mainFormList: [{ id: flow.formId, name: flow.name, state: '启用', module: 'workflow' }],
           mainFieldList: flow.fields.filter(field => field.subFormId === '-1').map(field => ({ ...field, formId: flow.formId, fieldLabel: field.name })),
           detailFieldList: flow.fields.filter(field => field.subFormId !== '-1').map(field => ({ ...field, formId: flow.formId, fieldLabel: field.name, detail: true, detailTableId: field.subFormId })) })
       }

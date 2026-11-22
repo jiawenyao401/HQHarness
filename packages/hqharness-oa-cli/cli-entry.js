@@ -7,14 +7,14 @@ import { createDraftFill } from './draft-fill.js'
 import { invoiceLocation, createInvoiceLocation } from './invoice-location.js'
 import { workflowPlanOperation } from './workflow-plan-schema.js'
 
-// Explicit compatibility adapter to the immutable dev.60 registry. The catalog
+// Explicit compatibility adapter to the immutable dev.70 registry. The catalog
 // and executor must be composed before CLI startup; no upstream handler is replaced.
 try {
   const root = process.env.HUAQING_DESKTOP_CLI_ROOT
   if (!root || !isAbsolute(root)) throw new Error('Missing installation root')
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   const state = await readFile(join(root, 'dist/providers/oa/resource-state.js'), 'utf8')
-  if (manifest.version !== '0.1.0-dev.60' || createHash('sha256').update(state).digest('hex') !== '1d5a0e501d9f91f37cbefb61083797481cc30103dac2dceb7bab7d7c17626818') throw new Error('Incompatible CLI')
+  if (manifest.version !== '0.1.0-dev.70' || createHash('sha256').update(state).digest('hex') !== '6ff4e897b8c68e039cac15afe760850430d8080f613ca5d8ebf8e73de3e9d0e9') throw new Error('Incompatible CLI')
   const load = file => import(pathToFileURL(join(root, 'dist', file)).href)
   const [{ legacyExpenseOperations, legacyExpenseReadHandlers }, { oaWriteHandlers, oaWriteOperations }, extension] = await Promise.all([
     load('compat/oa-expense/registry.js'), load('compat/oa-expense/write-operations.js'), createDraftFill(root)

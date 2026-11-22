@@ -1,7 +1,7 @@
 {
   "source": "https://github.com/hqzyai/huaqing-cli",
-  "version": "0.1.0-dev.60",
-  "sha256": "570e89541fce1ce958f94e33e808fc777b7ea180aa71717812e8c011f6d956ef",
+  "version": "0.1.0-dev.70",
+  "sha256": "3fad444288e4010e88836d006fadedbb6ea4c14459aa96bc3c543f8228901ba9",
   "branch": "feature/fix-invoice-admission-and-harness",
-  "commit": "dc4c17c7b39a779d443ab98d97ca872940ad35de"
+  "commit": "1015decd3373843faf37a1edf7c0b35520887461"
 }

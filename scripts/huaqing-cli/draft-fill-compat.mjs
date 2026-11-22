@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const upstreamHash = 'cc5d41d932d77865f39a7ef9218a64b25710c1e8f32add10e667fa0cc10fb8ea'
-export const draftFillResourceHash = '1d5a0e501d9f91f37cbefb61083797481cc30103dac2dceb7bab7d7c17626818'
+const upstreamHash = '9dc2b76bf41ca696cc2099124794f403a3f1d47c1d75dd3f2c5c8f9b07e42ea6'
+export const draftFillResourceHash = '6ff4e897b8c68e039cac15afe760850430d8080f613ca5d8ebf8e73de3e9d0e9'
 const hash = value => createHash('sha256').update(value).digest('hex')
-/** dev.60 compatibility seam; immutable upstream archive is never edited/repacked.
+/** dev.70 compatibility seam; immutable upstream archive is never edited/repacked.
  * A draft text save temporarily reserves the form while preserving an uncertain
  * invoice-admission reservation. It cannot transfer an uncertain form/link write.
  */
@@ -13,7 +13,7 @@ export async function prepareDraftFillCompatibility(root) {
   const file = join(root, 'dist/providers/oa/resource-state.js')
   let source = await readFile(file, 'utf8')
   if (hash(source) === draftFillResourceHash) return
-  if (hash(source) !== upstreamHash) throw new Error('Draft-fill compatibility requires the exact pinned dev.60 resource contract.')
+  if (hash(source) !== upstreamHash) throw new Error('Draft-fill compatibility requires the exact pinned dev.70 resource contract.')
   const replace = (before, after) => {
     if (source.split(before).length !== 2) throw new Error('Draft-fill compatibility seam changed upstream.')
     source = source.replace(before, after)
@@ -30,7 +30,7 @@ export async function prepareDraftFillCompatibility(root) {
             steps.every(step => /^invoice-(?:upload|save)(?:\\.receipt\\.[0-9]+)?$/u.test(step.stepId));
     }
     transferableExpenseResource(row) {`)
-  replace("phase = CASE WHEN previous_execution_id IN (SELECT id FROM execution WHERE operation = 'oa.expense.invoice.save') THEN 'reserved' ELSE 'linked' END", "phase = CASE WHEN previous_execution_id IN (SELECT id FROM execution WHERE operation = 'oa.expense.invoice.save' AND status = 'uncertain') THEN 'uncertain' WHEN previous_execution_id IN (SELECT id FROM execution WHERE operation = 'oa.expense.invoice.save') THEN 'reserved' ELSE 'linked' END")
+  replace("phase = CASE WHEN previous_execution_id IN (SELECT id FROM execution WHERE operation = 'oa.expense.invoice.save') THEN 'reserved'", "phase = CASE WHEN previous_execution_id IN (SELECT id FROM execution WHERE operation = 'oa.expense.invoice.save' AND status = 'uncertain') THEN 'uncertain' WHEN previous_execution_id IN (SELECT id FROM execution WHERE operation = 'oa.expense.invoice.save') THEN 'reserved'")
   if (hash(source) !== draftFillResourceHash) throw new Error('Draft-fill compatibility output changed.')
   await writeFile(file, source)
 }
