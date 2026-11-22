@@ -1,0 +1,26 @@
+diff --git a/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js b/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
+index bebc2e3..b3c86bd 100644
+--- a/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-permission-presets/lib/index.js
+@@ -66,7 +66,7 @@ const permissionStateSchema = z$1.object({
+ 		z$1.literal("workspace-write"),
+ 		z$1.literal("danger-full-access")
+ 	]).nullable(),
+-	approval: z$1.union([z$1.literal("ask"), z$1.literal("never")]).nullable(),
++	approval: z$1.union([z$1.literal("ask"), z$1.literal("never"), z$1.literal("always")]).nullable(),
+ 	seeded: z$1.boolean()
+ }).strict();
+ /** State for the empty log: every knob at its composition default. */
+diff --git a/node_modules/@deepseek-ai/dsh-permission-presets/lib/types/index.js b/node_modules/@deepseek-ai/dsh-permission-presets/lib/types/index.js
+index 809d4de..72161f8 100644
+--- a/node_modules/@deepseek-ai/dsh-permission-presets/lib/types/index.js
++++ b/node_modules/@deepseek-ai/dsh-permission-presets/lib/types/index.js
+@@ -61,7 +61,7 @@ const permissionStateSchema = zod.object({
+         zod.literal('workspace-write'),
+         zod.literal('danger-full-access'),
+     ]).nullable(),
+-    approval: zod.union([zod.literal('ask'), zod.literal('never')]).nullable(),
++    approval: zod.union([zod.literal('ask'), zod.literal('never'), zod.literal('always')]).nullable(),
+     seeded: zod.boolean(),
+ }).strict();
+ /** State for the empty log: every knob at its composition default. */

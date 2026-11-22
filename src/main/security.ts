@@ -1,7 +1,7 @@
-import { shell, type BrowserWindow } from 'electron'
+import { shell, type BrowserWindow, type WebPreferences } from 'electron'
 import { canGrantWindowPermission, isTrustedAppUrl } from './security-policy'
 
-export function secureWindow(window: Pick<BrowserWindow, 'webContents'>): void {
+export function secureWindow(window: Pick<BrowserWindow, 'webContents'>, allowGuest?: (preferences: WebPreferences, params: Record<string, string>) => boolean): void {
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isTrustedAppUrl(url)) return { action: 'allow' }
     if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url)
@@ -14,7 +14,9 @@ export function secureWindow(window: Pick<BrowserWindow, 'webContents'>): void {
     if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url)
   })
 
-  window.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  window.webContents.on('will-attach-webview', (event, preferences, params) => {
+    if (!allowGuest?.(preferences, params)) event.preventDefault()
+  })
   window.webContents.session.setPermissionCheckHandler(
     (_webContents, permission, requestingOrigin, details) =>
       canGrantWindowPermission(

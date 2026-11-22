@@ -18,29 +18,41 @@ if (bailianTestKey) {
   }
 }
 
+const internalOaSettings = process.env.HQHARNESS_INTERNAL_OA_SETTINGS_FILE
+if (internalOaSettings && (!bailianTestKey || !isAbsolute(internalOaSettings) || !lstatSync(internalOaSettings).isFile())) {
+  throw new Error('Internal OA settings require the local Bailian internal build and an absolute settings file')
+}
+
 const artifactPrefix = bailianTestKey ? 'hqharness-bailian-internal' : 'hqharness-dev'
+const installedName = bailianTestKey ? brand.productName : brand.developmentProductName
 
 module.exports = {
   ...packageJson.build,
   appId: brand.developmentAppId,
-  productName: brand.developmentProductName,
-  executableName: 'HQHarness Dev',
+  productName: installedName,
+  executableName: bailianTestKey ? installedName : 'HQHarness Dev',
   directories: {
     ...packageJson.build.directories,
     output: 'dist-dev'
   },
   extraMetadata: {
     name: 'hqharness-dev',
-    productName: brand.developmentProductName,
+    productName: installedName,
     dshDesktopChannel: 'development',
     ...(bailianTestKey && { dshDesktopBailianTest: true })
   },
   artifactName: `${artifactPrefix}-\${os}-\${arch}.\${ext}`,
   ...(bailianTestKey && {
-    extraResources: [...packageJson.build.extraResources, { from: bailianTestKey, to: 'bailian-test-key.json' }]
+    extraResources: [...packageJson.build.extraResources, { from: bailianTestKey, to: 'bailian-test-key.json' },
+      ...(internalOaSettings ? [{ from: internalOaSettings, to: 'internal-oa-settings.json' }] : [])]
   }),
   nsis: {
     ...packageJson.build.nsis,
+    ...(bailianTestKey && {
+      shortcutName: installedName,
+      installerIcon: packageJson.build.win.icon,
+      uninstallerIcon: packageJson.build.win.icon
+    }),
     artifactName: `${artifactPrefix}-windows-\${arch}-setup.\${ext}`
   },
   publish: null

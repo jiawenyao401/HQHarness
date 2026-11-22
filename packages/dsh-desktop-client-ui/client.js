@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
     }
 
     function DesktopBrandName() {
-      return null
+      return 'Huaqing Desktop'
     }
 
     function ConversationBrandMark(props) {
@@ -104,8 +104,170 @@ window.__ModuleLoader__.load({
       }, unread ? (chinese ? '标为已读' : 'Mark as read') : (chinese ? '标为未读' : 'Mark as unread'))
     }
 
+    // Consume the public Session feed, never scrape streaming conversation DOM.
+    function createWorkflowFeed(source, publish, open) {
+      const calls = new Map()
+      const pending = new Map()
+      let visible = []
+      let lastSeq = -1
+      const liveSince = Date.now()
+      const completed = new Set(['oa.expense.amend', 'oa.expense.draft.fill', 'oa.expense.complete', 'oa.expense.home.draft', 'oa.expense.home.fill', 'oa.expense.itinerary.fill',
+        'oa.expense.invoice.link', 'oa.expense.payment.fill', 'oa.workflow.draft.create', 'oa.workflow.travel.application.draft', 'oa.workflow.form.fill', 'oa.workflow.submit'])
+      const details = new Set(['oa.workflow.detail', 'oa.workflow.request.get', 'oa.workflow.draft.inspect', 'oa.expense.inspect'])
+      function accept(entry, live) {
+        const event = entry.type === 'event' ? entry.event : null
+        if (!event || event.seq <= lastSeq) return
+        lastSeq = event.seq
+        if (event.type === 'turn/start') visible = []
+        if (event.type === 'tool/call' && event.data.name === 'huaqing_oa') {
+          calls.set(event.data.callId, event.data.turn)
+          if (calls.size > 256) calls.delete(calls.keys().next().value)
+        }
+        if (event.type === 'tool/result') {
+          const message = event.data.message
+          const callId = message?.toolCallId
+          const turn = calls.get(callId)
+          calls.delete(callId)
+          if (turn === undefined || turn !== event.data.turn || message.isError) return
+          for (const block of message.content ?? []) {
+            if (block.type !== 'text') continue
+            let result
+            try { result = JSON.parse(block.text) } catch { continue }
+            const link = result?.workflowLink
+            const data = result?.envelope?.data
+            if (!link || result.issue != null || result.envelope?.ok !== true || data?.dryRun === true) continue
+            try {
+              const url = new URL(link.url)
+              if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+                  link.source !== 'oa-profile-weaver-e10' || !/^[1-9][0-9]{0,127}$/.test(link.requestId) ||
+                  !url.pathname.endsWith(`/sp/workflow/flowpage/view/${link.requestId}`) ||
+                  url.search !== `?requestId=${link.requestId}` || url.hash ||
+                  ![data?.requestId, data?.targetRequestId].includes(link.requestId)) continue
+            } catch { continue }
+            const operation = result.envelope.operation
+            const filled = completed.has(operation) && data.readback === 'live'
+            const draft = operation === 'oa.expense.draft' && data.draftSaved === true && data.readback === 'live'
+            if (!filled && !draft && !details.has(operation)) continue
+            const form = { ...link, saved: filled || draft, title: data.requestName || link.requestId }
+            const key = `${link.profile}:${link.requestId}`
+            let turnForms = pending.get(turn)
+            if (!turnForms) {
+              turnForms = { saved: new Map(), details: new Map(), openUrl: null }
+              pending.set(turn, turnForms)
+              if (pending.size > 8) pending.delete(pending.keys().next().value)
+            }
+            if (form.saved) {
+              turnForms.saved.delete(key)
+              turnForms.saved.set(key, form)
+              if (turnForms.saved.size > 8) turnForms.saved.delete(turnForms.saved.keys().next().value)
+            } else if (turnForms.details.size < 2) {
+              // One unique detail can be a standalone lookup. Two are enough to detect a search.
+              turnForms.details.set(key, form)
+            }
+            if (live && filled && event.time >= liveSince) {
+              turnForms.openUrl = form.url
+            }
+          }
+        }
+        if (event.type === 'turn/end') {
+          const turnForms = pending.get(event.data.turn)
+          pending.delete(event.data.turn)
+          if (!turnForms) {
+            visible = []
+            return
+          }
+          visible = turnForms.saved.size
+            ? [...turnForms.saved.values()].reverse()
+            : turnForms.details.size === 1 ? [...turnForms.details.values()] : []
+          if (live && event.data.reason?.kind === 'completed') return turnForms.openUrl
+        }
+      }
+      function consume(entries, live) {
+        const previous = visible
+        let openUrl
+        for (const entry of entries) openUrl = accept(entry, live) ?? openUrl
+        if (visible !== previous && (visible.length || previous.length)) publish(visible)
+        if (openUrl && visible.some(form => form.url === openUrl)) open?.(openUrl)
+      }
+      consume(source.getSnapshot().entries, false)
+      return source.subscribe(() => {
+        const window = source.getSnapshot()
+        // Stream chunks do not scan history. Reconnect/prepend never reopen old forms.
+        const live = window.change.kind === 'append'
+        const entries = live ? window.change.entries : window.entries
+        consume(entries, live)
+      })
+    }
+
+    function WorkflowForms({ source, openForm, t }) {
+      const [forms, setForms] = React.useState([])
+      const [dismissed, setDismissed] = React.useState(() => new Set())
+      const [error, setError] = React.useState('')
+      const open = React.useCallback((url) => {
+        setError('')
+        try { openForm(url); return true } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason))
+          return false
+        }
+      }, [openForm])
+      React.useEffect(() => {
+        setForms([])
+        return source && createWorkflowFeed(source, setForms, openForm ? open : undefined)
+      }, [source, openForm, open])
+      React.useEffect(() => { setDismissed(new Set()) }, [source])
+      const visibleForms = forms.filter(form => !dismissed.has(form.url))
+      if (!visibleForms.length) return null
+      return React.createElement('section', { className: 'hq-workflow-forms', 'aria-label': t('heading') },
+        React.createElement('div', { className: 'hq-workflow-heading' },
+          React.createElement('strong', null, t('heading')),
+          React.createElement('button', {
+            type: 'button', className: 'hq-workflow-close', 'aria-label': t('close'), title: t('close'),
+            onClick: () => setDismissed(previous => new Set([...previous, ...forms.map(form => form.url)]))
+          }, '×')),
+        ...visibleForms.map(form => React.createElement('div', { key: `${form.profile}:${form.requestId}`, className: 'hq-workflow-form' },
+          React.createElement('div', { className: 'hq-workflow-description' },
+            React.createElement('span', null, form.title),
+            React.createElement('small', null, t(openForm
+              ? (form.saved ? 'savedHint' : 'hint')
+              : (form.saved ? 'savedWebHint' : 'webHint')))),
+          React.createElement('a', {
+            href: form.url,
+            className: 'hq-workflow-open',
+            ...(openForm ? {
+              onClick: event => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                event.preventDefault()
+                if (open(form.url)) setDismissed(previous => new Set([...previous, form.url]))
+              }
+            } : { target: '_blank', rel: 'noopener noreferrer' })
+          }, t(openForm ? 'open' : 'webOpen')))),
+        error && React.createElement('span', { role: 'alert' }, error))
+    }
+
     const inject = ['slots', 'remote.session', 'sessions', 'uiWorkspace', 'theme']
     function apply(ctx) {
+      ctx.inject(['locale', 'sidebarRight', 'sidebarRightTabs'], scope => {
+        const ns = 'hq-workflow-forms'
+        const nativeBrowser = window.dshDesktop?.protocolVersion === 1 &&
+          typeof window.dshDesktop.browser?.acquire === 'function'
+        scope.locale.register(ns, {
+          zh: { heading: 'OA 表单', close: '关闭表单卡片', open: '打开表单 →', hint: '点击在内置浏览器查看、核对表单；首次使用需登录 OA', savedHint: '填写已保存并回读，点击核对；首次使用需登录 OA',
+            webOpen: '在新标签页打开 ↗', webHint: '首次使用请在新标签页登录 OA，登录后继续查看表单。', savedWebHint: '表单已保存并回读，请在新标签页登录 OA 后核对。' },
+          en: { heading: 'OA forms', close: 'Close form card', open: 'Open form →', hint: 'Review in the in-app browser. Sign in to OA on first use.', savedHint: 'Fields saved and read back. Review the form; sign in to OA on first use.',
+            webOpen: 'Open in new tab ↗', webHint: 'Sign in to OA in the new tab to view the form.', savedWebHint: 'Form saved and read back. Sign in to OA in the new tab to review it.' }
+        })
+        scope.slots.inject('conversation.input.dock', () => scope.slots.register({
+          name: 'conversation.input.dock', id: 'hq-workflow-forms', locale: ns,
+          inject: sessionId => ({
+            source: scope.sessions.binding(sessionId)?.eventSource,
+            // OA sign-in needs top-level navigation on Web; only Desktop has a native browser.
+            openForm: nativeBrowser ? url => {
+              if (!scope.sidebarRightTabs.get('browser')) throw new Error('OA form browser is unavailable')
+              scope.sidebarRight.openTab('browser', { params: { url } })
+            } : undefined
+          })
+        }, WorkflowForms))
+      })
       ctx.effect(() => {
         const data = document.getElementById('hqharness-ui-profile')
         if (!data?.textContent) throw new Error('HQHarness visual profile was not included in the application HTML')
@@ -119,6 +281,17 @@ window.__ModuleLoader__.load({
         style.id = id
         style.textContent = `
           html[data-platform] body [data-dsh-sidebar-root] { background:var(--dsw-specific-sidebar-fill); }
+          .hq-workflow-forms { box-sizing:border-box; width:calc(100% - 2 * var(--dsh-composer-side-clearance)); max-width:var(--dsh-composer-card-max-width); align-self:center; padding:12px 16px; margin:4px auto 10px; border:1px solid var(--dsw-alias-state-business-primary); border-radius:12px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); }
+          .hq-workflow-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+          .hq-workflow-close { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:32px; height:32px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:24px; cursor:pointer; }
+          .hq-workflow-close:hover { background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); }
+          .hq-workflow-close:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
+          .hq-workflow-form { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:8px; }
+          .hq-workflow-description { flex:1; min-width:160px; overflow-wrap:anywhere; }
+          .hq-workflow-description small { display:block; color:var(--dsw-alias-label-secondary); margin-top:4px; }
+          .hq-workflow-open { display:inline-flex; padding:10px 16px; border-radius:8px; background:var(--dsw-alias-button-primary-fill); color:var(--dsw-alias-label-primary-foreground); font-weight:600; text-decoration:none; }
+          .hq-workflow-open:hover { text-decoration:underline; }
+          .hq-workflow-open:focus-visible { outline:2px solid var(--dsw-alias-ui-focus-ring); outline-offset:3px; }
           [data-dsh-preset-heading] { display:flex; align-items:center; flex-wrap:wrap; gap:12px 16px; }
           [data-dsh-preset-heading] h2 { margin:0; }
           [data-dsh-preset-actions] { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-left:auto; }
@@ -197,6 +370,7 @@ window.__ModuleLoader__.load({
       )
     }
 
+    exports.createWorkflowFeed = createWorkflowFeed
     exports.apply = apply
     exports.inject = inject
     return module.exports

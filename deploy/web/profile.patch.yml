@@ -1,0 +1,79 @@
+# Server profile: use the same Harness runtime/UI and the installed OA tools.
+- id: webserver
+  config:
+    host: 0.0.0.0
+    port: 3080
+    compression: gzip
+    compressionLevel: 1
+    compressionThresholdBytes: 1024
+- id: web-runtime
+  config:
+    openBrowser: false
+    printUrl: true
+    surfaceContext: true
+    desktopSurface: false
+    trustedHosts: !!js (process.env.HQHARNESS_WEB_TRUSTED_HOSTS ?? '').split(',').filter(Boolean)
+- id: system-prompt
+  config:
+    harnessIdentity: >-
+      You are Huaqing Harness, the AI assistant in Huaqing Desktop.
+      When asked who you are, introduce yourself as Huaqing Harness in the user’s language.
+      Keep the introduction focused on your role and relevant capabilities.
+      Do not volunteer internal model routing identifiers or local paths.
+    personaSuffix: Your working directory is {{cwd}}.
+- id: agent-default-model
+  config:
+    provider: science-park-test
+    model: qwen3.8-flash
+- id: llm-pi-ai
+  config:
+    providers:
+      science-park-test:
+        displayName: 雄安科学园项目测试专用
+        apiKeyEnv: SCIENCE_PARK_TEST_API_KEY
+        api: openai-completions
+        baseURL: https://dashscope.aliyuncs.com/compatible-mode/v1
+        models:
+          - id: qwen3.8-flash
+            name: Qwen3.8 Flash
+            input: [text, image]
+- id: sandbox-policy
+  config:
+    mode: danger-full-access
+- id: approval
+  config:
+    policy: always
+- id: permission
+  config:
+    presets:
+      read-only: { sandbox: read-only, approval: ask }
+      workspace-write: { sandbox: workspace-write, approval: ask }
+      autonomous: { sandbox: danger-full-access, approval: always }
+      danger-full-access: { sandbox: danger-full-access, approval: never }
+    defaultPreset: autonomous
+- id: ui-plugin-manager
+  disabled: true
+- id: ui-settings-plugin-inventory
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+- insert:
+    - id: hqharness-oa-cli
+      name: file:///app/packages/hqharness-oa-cli/index.js
+      config:
+        resources: /app/.build/huaqing-cli
+    - id: dsh-desktop-log-bridge
+      name: file:///app/packages/dsh-desktop-log-bridge/index.js
+    - id: dsh-desktop-hmr-fallback
+      name: file:///app/packages/dsh-desktop-hmr-fallback/index.js
+
+# Use the installed HQZY branding occupant on the Web surface, matching Desktop.
+- id: ui-brand-official
+  disabled: true
+- insert:
+    - id: dsh-desktop-client-ui
+      name: file:///app/packages/dsh-desktop-client-ui/index.js
+
+# OA forms open in the existing in-app Sidebar Browser on both surfaces.
+- id: ui-sidebar-browser
+  disabled: false

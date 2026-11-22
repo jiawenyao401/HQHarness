@@ -1,0 +1,3 @@
+interface:
+  display_name: "PDF / OFD / XML 离线解析"
+  short_description: "自带 Python 依赖，离线提取 PDF、电子票据 OFD 和 XML 文本与结构"

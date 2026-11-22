@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,11 +57,17 @@ it('defaults a new Desktop conversation to Bailian and preserves an OA tool call
     })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Missing model fixture listener')
+    let patch = join(projectRoot, 'build/dsh-desktop.patch.yml')
+    if (process.platform === 'linux') {
+      const source = await readFile(patch, 'utf8')
+      patch = join(home, 'desktop.patch.yml')
+      await writeFile(patch, source + '\n- id: dsh-desktop-office\n  disabled: true\n- id: dsh-ppt-composer\n  disabled: true\n')
+    }
     runtime = new HarnessRuntime({
       dshEntryPath: join(projectRoot, 'node_modules/@deepseek-ai/dsh/lib/bin.js'),
       nodeEntryPath: join(projectRoot, 'build/harness-node-entry.mjs'),
       nodeExecutablePath: resolveTestNodeExecutable(),
-      dshPatchPath: join(projectRoot, 'build/dsh-desktop.patch.yml'),
+      dshPatchPath: patch,
       dshSafePatchPath: join(projectRoot, 'build/dsh-desktop-safe.patch.yml'),
       dshHome: join(home, 'harness'),
       logPath: join(home, 'harness.log'),
@@ -94,7 +100,7 @@ it('defaults a new Desktop conversation to Bailian and preserves an OA tool call
     const catalog = await rpc('session/modelCatalog')
     expect(catalog).toMatchObject({
       default: { provider, model },
-      groups: [{ id: provider, models: [{ id: model, name: 'qwen3.8-27b-nvfp4' }] }]
+      groups: [{ id: provider, models: [{ id: model, name: 'Qwen3.8 Flash' }] }]
     })
     const { sessionId } = await rpc('session/create', { cwd: home })
     await rpc('session/prompt', {

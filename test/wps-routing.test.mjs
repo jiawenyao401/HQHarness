@@ -40,8 +40,8 @@ describe('trusted WPS routing exception', () => {
     const f = fixture()
     f.shadow()
     expect(f.wps('inspect')).toContain('HQ_ROUTING_UNTRUSTED')
+    expect(f.ptc('return await tools.' + WPS_TOOL_NAME + '({"action":"status"});')).toContain('HQ_ROUTING_UNTRUSTED')
     for (const code of [
-      'return await tools.' + WPS_TOOL_NAME + '({"action":"status"});',
       'return await tools.mcp__huaqing_wps__fake({"action":"status"});',
       'return await tools.' + WPS_TOOL_NAME + '({action:"status"});',
       'return await tools.' + WPS_TOOL_NAME + '({"action":"status"}); await import("node:fs");',

@@ -117,3 +117,27 @@
       config:
         resources: !!js process.env.DSH_DESKTOP_OFFICE_RESOURCES
         cli: !!js process.env.DSH_DESKTOP_OFFICE_CLI
+
+# ApprovalService owns the new policy; Desktop advertises it through the stock
+# permission picker, while preserving the existing sandbox and approval presets.
+- id: permission
+  config:
+    defaultPreset: !!js >-
+      process.env.HQHARNESS_MODEL_SOURCE === 'bailian' ? 'autonomous' : 'workspace-write'
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      autonomous:
+        sandbox: danger-full-access
+        approval: always
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+
+# OA forms open in the existing in-app Sidebar Browser on both surfaces.
+- id: ui-sidebar-browser
+  disabled: false

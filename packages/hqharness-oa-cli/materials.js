@@ -13,23 +13,42 @@ const materialDenied = () => new HarnessError(
   'HUAQING_OA_MATERIAL_OUTSIDE_WORKSPACE'
 )
 
+/** Listing is bounded to this session's workspace; no arbitrary directory access. */
+export async function scopeMaterialDirectory(ctx, exec, directory) {
+  const session = exec.agent?.session
+  if (!session?.header?.cwd) throw materialDenied()
+  try {
+    const policy = ctx.sandboxPolicy.resolve({ session })
+    const root = await realpath(policy.workspaceRoot)
+    const path = directory ?? root
+    if (root !== await realpath(session.header.cwd) || typeof path !== 'string' || !isAbsolute(path) || /[\u0000-\u001f\u007f]/u.test(path)) throw materialDenied()
+    const canonical = await realpath(path)
+    if ((canonical !== root && !within(root, canonical)) || !(await lstat(canonical)).isDirectory()) throw materialDenied()
+    exec.signal?.throwIfAborted()
+    return canonical
+  } catch {
+    exec.signal?.throwIfAborted()
+    throw materialDenied()
+  }
+}
+
 /** The model sees the same local path from the Harness attachment projection.
  * Only exact file refs from human messages in this Session grant read access.
  */
-function uploadedFiles(ctx, session) {
+export function uploadedMaterialEntries(ctx, session, claimed = []) {
   const attachments = ctx.get('attachments')
-  const files = new Set()
-  if (!attachments?.fileHostPath) return files
-  for (const event of session.snapshotEvents()) {
+  const files = new Map()
+  if (!attachments?.fileHostPath || !session) return []
+  for (const event of [...session.snapshotEvents(), ...claimed.map(data => ({ type: 'user/message', data }))]) {
     if (event.type !== 'user/message' || event.data.source?.kind !== 'user') continue
     for (const block of event.data.content) {
       if (block.type === 'file' && block.attachment) {
         const path = attachments.fileHostPath(block.attachment)
-        if (typeof path === 'string' && isAbsolute(path)) files.add(path)
+        if (typeof path === 'string' && isAbsolute(path)) files.set(path, { path, name: block.attachment.name ?? basename(path), source: 'upload' })
       }
     }
   }
-  return files
+  return [...files.values()]
 }
 
 /** OA operations taking original files use path, paths, material.path, and
@@ -45,12 +64,13 @@ export async function scopeMaterials(ctx, exec, input, allowDestination) {
   if (!hasDestination && !single && !multiple && !material && !materials) return input
 
   const session = exec.agent?.session
-  if (!session?.header?.cwd) throw materialDenied()
-  const policy = ctx.sandboxPolicy.resolve({ session })
+  if (!session) throw materialDenied()
+  const policy = session.header?.cwd ? ctx.sandboxPolicy.resolve({ session }) : null
+  if (hasDestination && !policy) throw materialDenied()
   if (hasDestination && policy.mode === 'read-only') throw new HarnessError('Enable workspace writes before downloading an OA attachment.', 'HUAQING_OA_WORKSPACE_READ_ONLY')
   try {
-    const root = await realpath(policy.workspaceRoot)
-    if (root !== await realpath(session.header.cwd) || !(await lstat(root)).isDirectory()) throw materialDenied()
+    const root = policy ? await realpath(policy.workspaceRoot) : null
+    if (root && (root !== await realpath(session.header.cwd) || !(await lstat(root)).isDirectory())) throw materialDenied()
     const validatePath = path => {
       exec.signal?.throwIfAborted()
       if (typeof path !== 'string' || !isAbsolute(path) || /[\u0000-\u001f\u007f]/u.test(path)) throw materialDenied()
@@ -58,10 +78,10 @@ export async function scopeMaterials(ctx, exec, input, allowDestination) {
     let uploaded
     const read = async path => {
       validatePath(path)
-      const canonical = await realpath(path)
-      if (within(root, canonical) && (await lstat(canonical)).isFile()) return canonical
-      uploaded ??= uploadedFiles(ctx, session)
+      uploaded ??= new Set(uploadedMaterialEntries(ctx, session, exec.claimedHumanMessages).map(file => file.path))
       if (uploaded.has(path) && (await lstat(path)).isFile()) return path
+      const canonical = await realpath(path)
+      if (root && within(root, canonical) && (await lstat(canonical)).isFile()) return canonical
       throw materialDenied()
     }
 

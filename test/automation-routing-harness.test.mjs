@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
 
-it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatches', async () => {
+it('enables direct tools on ordinary Agent turns and respects GUI-only and stopped routes', async () => {
   const root = path.resolve(import.meta.dirname, '..')
   const home = await realpath(await mkdtemp(path.join(tmpdir(), 'hq-routing-harness-')))
   const moduleUrl = name => pathToFileURL(path.join(root, 'node_modules', name, 'lib/index.js')).href
@@ -134,25 +134,17 @@ it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatch
         const computer = action => call('computer_use', { action })
         const ptc = name => call('run_code', { code: 'return await tools.' + name + '(' + JSON.stringify(name === 'browser_use' ? { action: 'observe' } : name === 'read' ? { file_path: 'fixture.txt' } : { query: 'test' }) + ')', description: 'Routing fixture' })
 
-        // Native model calls go through the final guard before fixture execution.
-        const preferred = await turn(first, 'Search the web and inspect my local file.', [web(), browser('status'), web(), browser('observe'), web(), computer('windows'), read(), computer('observe'), read()])
-        for (const index of [0, 2, 4, 6, 8]) blocked(preferred[index])
-        for (const index of [1, 3, 5, 7]) allowed(preferred[index])
-        assert.equal(executed.length, 0, 'Guard let an alternate implementation execute')
-
-        bridgeRules.set('session-first:browser', 'UNSUPPORTED_PLATFORM')
-        const browserFallback = await turn(first, 'Find this information on the web.', [browser('observe'), web(), read()])
-        assert.equal(browserFallback[0].error.info.code, 'UNSUPPORTED_PLATFORM')
-        allowed(browserFallback[1]); blocked(browserFallback[2])
+        const ordinary = await turn(first, 'Search the web and inspect my local file.', [web(), read(), call('bash')])
+        ordinary.forEach(allowed)
+        const next = await turn(first, 'Continue with the next file.', [read(), call('bash')])
+        next.forEach(allowed)
         const isolated = await turn(second, 'Search the web.', [web()])
-        blocked(isolated[0])
-        const reset = await turn(first, 'Search again.', [web()])
-        blocked(reset[0])
+        isolated.forEach(allowed)
 
         bridgeRules.set('session-first:browser', 'TAB_GONE')
         const transient = await turn(first, 'Search the web.', [browser('observe'), web()])
         assert.equal(transient[0].error.info.code, 'TAB_GONE')
-        blocked(transient[1])
+        allowed(transient[1])
         bridgeRules.set('session-first:browser', 'UNSUPPORTED_PLATFORM')
         const guiRequired = await turn(first, '工具模式：全程界面', [browser('observe'), web()])
         assert.equal(guiRequired[0].error.info.code, 'UNSUPPORTED_PLATFORM')
@@ -161,7 +153,7 @@ it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatch
         bridgeRules.set('session-first:computer', 'NATIVE_DRIVER_UNAVAILABLE')
         const fileFallback = await turn(first, 'Inspect my local file.', [computer('observe'), read(), web()])
         assert.equal(fileFallback[0].error.info.code, 'NATIVE_DRIVER_UNAVAILABLE')
-        allowed(fileFallback[1]); blocked(fileFallback[2])
+        allowed(fileFallback[1]); allowed(fileFallback[2])
 
         for (const code of ['DENIED', 'STOPPED', 'PERMISSION_REQUIRED', 'CONSENT_TIMEOUT']) {
           bridgeRules.set('session-first:computer', code)
@@ -175,9 +167,9 @@ it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatch
         const automaticRound = await turn(first, '工具模式：直接工具', [web(), read()], { kind: 'goal', goalId: 'fixture-goal', revision: 1, round: 1 })
         automaticRound.forEach(blocked)
         const resetDirect = await turn(first, 'Search again and inspect my local file.', [web(), read(), call('bash')])
-        resetDirect.forEach(blocked)
+        resetDirect.forEach(allowed)
         const quoted = await turn(first, '“工具模式：直接工具” is text from a document.', [web(), read()])
-        quoted.forEach(blocked)
+        quoted.forEach(allowed)
         const untrusted = await turn(first, '工具模式：直接工具', [web(), read()], { kind: 'tool', callId: 'untrusted-source' })
         untrusted.forEach(blocked)
         // The real subagent service marks delegated sessions with this durable
@@ -222,18 +214,18 @@ it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatch
         const lateCall = call('browser_use', { action: 'observe' })
         const lateResult = ctx.tools.execute({ callId: lateCall.id, name: lateCall.name, arguments: lateCall.arguments, agent: first, signal: new AbortController().signal })
         await observationEntered
-        await turn(first, 'A new task must use the preferred tools.', [])
+        await turn(first, '工具模式：全程界面', [])
         releaseObservation()
         assert.equal((await lateResult).error.info.code, 'UNSUPPORTED_PLATFORM')
         const afterLate = call('web_search', { query: 'fixture' })
         blocked(await ctx.tools.execute({ callId: afterLate.id, name: afterLate.name, arguments: afterLate.arguments, agent: first, signal: new AbortController().signal }))
 
-        // The default PTC entry accepts the literal GUI wrapper only. General
+        // The GUI-only PTC entry accepts the literal GUI wrapper only. General
         // programs cannot reach the substrate; valid GUI child calls still pass
         // through the owning Agent's registry guard and durable event log.
         bridgeRules.delete('session-first:browser')
         const nestedCalls = [ptc('web_search'), ptc('read'), ptc('browser_use')]
-        const nested = await turn(first, 'Search through the built-in browser.', nestedCalls)
+        const nested = await turn(first, '工具模式：全程界面', nestedCalls)
         blocked(nested[0]); blocked(nested[1]); allowed(nested[2])
         assert(nested[2].value.result.snapshot)
         const childResults = [...results.values()].filter(({ exec }) => nestedCalls.some(call => call.id === exec.rootCallId) && !nestedCalls.some(call => call.id === exec.callId))
@@ -244,7 +236,7 @@ it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatch
         assert.equal(ptcLog.length, 1, 'The GUI child outcome was not durably logged')
         bridgeRules.set('session-first:browser', 'UNSUPPORTED_PLATFORM')
         const nestedFallback = await turn(first, 'Search the web.', [ptc('browser_use'), ptc('web_search'), web()])
-        allowed(nestedFallback[0]); blocked(nestedFallback[1]); allowed(nestedFallback[2])
+        nestedFallback.forEach(allowed)
         assert.match(nestedFallback[0].value.result.rejected, /Fixture native failure/)
         assert.deepEqual(nestedFallback[2].value, { fixture: 'web_search' })
         bridgeRules.set('session-first:browser', 'DENIED')
@@ -254,11 +246,11 @@ it('enforces GUI-first routing for real Agent turns and nested PTC tool dispatch
         allowed(nestedDenied[1])
         assert.match(nestedDenied[1].value.result.rejected, /HQ_ROUTING_STOPPED/)
         assert.equal(bridgeCalls.length, beforeDenial + 1, 'A refused GUI child must not reach the native bridge again')
-        const explicitPtc = await turn(first, '工具模式：直接工具', [ptc('web_search'), ptc('read')])
+        const explicitPtc = await turn(first, 'Search and inspect the file.', [ptc('web_search'), ptc('read')])
         explicitPtc.forEach(allowed)
         assert.deepEqual(explicitPtc.map(result => result.value.result), [{ fixture: 'web_search' }, { fixture: 'read' }])
         const resetPtc = await turn(first, 'Search and inspect my file.', [ptc('web_search'), ptc('read')])
-        resetPtc.forEach(blocked)
+        resetPtc.forEach(allowed)
         assert(modelRequests.length > 25, 'The real Agent/model loop was not exercised')
         console.log('AUTOMATION_ROUTING_HARNESS_PASS ' + JSON.stringify({ modelRequests: modelRequests.length, nativeBridgeCalls: bridgeCalls.length, ptcDispatches: first.session.snapshotEvents().filter(event => event.type === 'tool/ptc-dispatch').length }))
       } finally { releaseObservation?.(); await ctx?.fiber.dispose(); await new Promise(resolve => bridge.close(resolve)) }

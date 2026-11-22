@@ -1,3 +1,4 @@
+import { prepareInternalOa } from './enterprise/internal-oa-settings'
 import { PRODUCT_NAME } from '../shared/brand'
 import { DesktopAutomationService } from './automation/service'
 import { DesktopWpsService } from './wps/service'
@@ -92,6 +93,7 @@ import {
   serializeGpuFallbackState
 } from './gpu-fallback'
 import { secureWindow } from './security'
+import { SidebarBrowserHost } from './sidebar-browser'
 import { SafeModeFrame } from './safe-mode-frame'
 import { desktopResourceUrl, installDesktopProtocol, registerDesktopScheme, SAFE_MODE_PAGE } from './desktop-protocol'
 import { ensureLaunchRoot } from './state/launch-root'
@@ -158,7 +160,7 @@ import {
   startUpdateManager,
   stopUpdateManager
 } from './update/update-manager'
-import { BAILIAN_TEST_MODEL_ARGUMENT, DESKTOP_VERSION_ARGUMENT, type RuntimeSnapshot } from '../shared/contracts'
+import { BAILIAN_TEST_MODEL_ARGUMENT, DESKTOP_VERSION_ARGUMENT, DIRECT_MODELS_ARGUMENT, type RuntimeSnapshot } from '../shared/contracts'
 import { resolveHarnessLocale } from './application-locale'
 import { installContextMenu } from './context-menu'
 import {
@@ -383,6 +385,8 @@ function readDesktopBuildMetadata(): { dshDesktopChannel?: unknown; dshDesktopBa
 
 const desktopBuildMetadata = app.isPackaged ? readDesktopBuildMetadata() : {}
 const developmentBuild = !app.isPackaged || desktopBuildMetadata.dshDesktopChannel === 'development'
+// Explicit source-checkout testing only; installed builds keep their configured model source.
+const directModels = !app.isPackaged && app.commandLine.hasSwitch(DIRECT_MODELS_ARGUMENT.slice(2))
 const bailianTestBuild = app.isPackaged && developmentBuild && desktopBuildMetadata.dshDesktopBailianTest === true
 
 /**
@@ -984,10 +988,11 @@ function createWindow(): BrowserWindow {
       : {}),
     backgroundColor: process.platform === 'darwin' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#141416' : '#f8f8f6',
     webPreferences: {
+      webviewTag: true,
       contextIsolation: true,
       nodeIntegration: false,
       preload: join(import.meta.dirname, '../preload/index.cjs'),
-      additionalArguments: [DESKTOP_VERSION_ARGUMENT + app.getVersion(), ...(bailianTestBuild ? [BAILIAN_TEST_MODEL_ARGUMENT] : [])],
+      additionalArguments: [DESKTOP_VERSION_ARGUMENT + app.getVersion(), ...(bailianTestBuild ? [BAILIAN_TEST_MODEL_ARGUMENT] : []), ...(directModels ? [DIRECT_MODELS_ARGUMENT] : [])],
       sandbox: true,
       webSecurity: true
     }
@@ -1035,7 +1040,8 @@ function createWindow(): BrowserWindow {
     appendRendererPluginFailureLog(details.message)
   })
   installPluginRecoveryNavigation(window)
-  secureWindow(window)
+  const sidebarBrowser = new SidebarBrowserHost(window, assertTrustedMainWindowEvent)
+  secureWindow(window, (preferences, params) => sidebarBrowser.allowGuest(preferences, params))
   installContextMenu(window, harnessLocale)
   installMainWindowRendererRecovery(window)
   window.on('closed', () => {
@@ -3281,6 +3287,9 @@ async function bootstrap(): Promise<void> {
       }
     } else console.warn('[desktop-model] Bailian internal test credential is unavailable')
   }
+  const internalOaEnvironment = bailianTestBuild && existsSync(join(process.resourcesPath, 'internal-oa-settings.json'))
+    ? await prepareInternalOa(join(process.resourcesPath, 'internal-oa-settings.json'), app.getPath('userData'))
+    : {}
   runtime = new HarnessRuntime({
     // A packaged app's stdout may be a closed pipe; only mirror logs in development.
     echoLogs: !app.isPackaged,
@@ -3296,11 +3305,12 @@ async function bootstrap(): Promise<void> {
     // from the production/development mobile bridge ports (43137/43138).
     preferredPort: DEFAULT_HARNESS_PORT + (developmentBuild ? 1 : 0),
     extraEnvironment: () => ({
+      ...internalOaEnvironment,
       ...desktopAutomation?.environment(),
       ...desktopWps?.environment(),
       ...(bailianTestBuild
         ? bailianTestModel?.environment() ?? { HQHARNESS_MODEL_SOURCE: 'bailian', HQHARNESS_BAILIAN_URL: undefined, HQHARNESS_BAILIAN_TOKEN: undefined }
-        : huaqingSwitchEnvironment())
+        : huaqingSwitchEnvironment(undefined, directModels))
     }),
     launchProcess: (executablePath, args, options) =>
       process.platform === 'darwin'

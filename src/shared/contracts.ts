@@ -2,6 +2,7 @@ import type { PluginStartupFailure } from './plugin-startup-failure'
 
 export const DESKTOP_VERSION_ARGUMENT = '--hqharness-desktop-version='
 export const BAILIAN_TEST_MODEL_ARGUMENT = '--hqharness-bailian-test-model'
+export const DIRECT_MODELS_ARGUMENT = '--hqharness-direct-models'
 
 export type RuntimePhase =
   | 'idle'

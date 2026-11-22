@@ -70,7 +70,7 @@ export function directoryInstallModes(source) {
 }
 
 export function directoryAssistedInstaller(source) {
-  return replaceOnce(
+  const adapted = replaceOnce(
     source.replaceAll('\r\n', '\n'),
     '    Function instFilesPre\n',
     `    Function instFilesPre
@@ -90,6 +90,11 @@ export function directoryAssistedInstaller(source) {
       !endif
 `
   )
+  return replaceOnce(adapted, '    !insertmacro MUI_PAGE_FINISH', `    !define MUI_FINISHPAGE_SHOWREADME
+    !define MUI_FINISHPAGE_SHOWREADME_TEXT "查看安装日志 / View installation log"
+    !define MUI_FINISHPAGE_SHOWREADME_FUNCTION dshOpenInstallLog
+    !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+    !insertmacro MUI_PAGE_FINISH`)
 }
 
 export function directoryInstallSection(source) {

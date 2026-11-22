@@ -1,0 +1,63 @@
+{
+  "engine": "HatchZip",
+  "version": "0.1.9",
+  "source": "https://github.com/xevrion/hatchzip",
+  "source_commit": "bc0610b1279f2601c4008317414cc5ba44a1ff38",
+  "artifacts": [
+    {
+      "name": "hatchzip-aarch64-macos.tar.gz",
+      "sha256": "6d2922ebfd2b06c4281ae6bc324ab979d728f19f3a5bfd29e37945fdddee58f3",
+      "url": "https://github.com/xevrion/hatchzip/releases/download/v0.1.9/hatchzip-aarch64-macos.tar.gz"
+    },
+    {
+      "name": "hatchzip-x86_64-macos.tar.gz",
+      "sha256": "c7b5bcec524f13a3942779dce0d059b120f72de1826122543bc6ddde02dc49c2",
+      "url": "https://github.com/xevrion/hatchzip/releases/download/v0.1.9/hatchzip-x86_64-macos.tar.gz"
+    },
+    {
+      "name": "hatchzip-x86_64-linux.tar.gz",
+      "sha256": "6041a3c438d81b15ada569f3d0851d3173f1b3eab03442ed817517b1e7b731da",
+      "url": "https://github.com/xevrion/hatchzip/releases/download/v0.1.9/hatchzip-x86_64-linux.tar.gz"
+    }
+  ],
+  "platforms": {
+    "Darwin-arm64": "vendor/hatchzip-aarch64-macos/hatchzip",
+    "Darwin-x86_64": "vendor/hatchzip-x86_64-macos/hatchzip",
+    "Linux-x86_64": "vendor/hatchzip-x86_64-linux/hatchzip"
+  },
+  "third_party_license": "UnRAR restricted to decompression; see licenses/HATCHZIP-LICENSE-UNRAR",
+  "fixture_source_commit": "75b197e567f6c4d6b981e6f7d4eeedd24be7b74b",
+  "runtime_sha256": {
+    "vendor/hatchzip-aarch64-macos/hatchzip": "ce14c0b56311634795d0b29d308cb817853d817d3f53111e2da17c0ff18d8315",
+    "vendor/hatchzip-x86_64-macos/hatchzip": "34e5e398cc0d3dad9ce1c84705a1d233c5b6307a73b90a8ef1e8165f3acd3408",
+    "vendor/hatchzip-x86_64-linux/hatchzip": "21fc50eacf9d9ab82ffed7b400d9aca671ebff961b2cef26e69f2f2ae293fc0c"
+  },
+  "skill_version": "1.1.1",
+  "runtime_requirement": "Python 3.9+ standard library only; macOS system shared libraries",
+  "locally_tested": {
+    "os": "macOS 26.6.2",
+    "architecture": "arm64",
+    "python": "3.9.6",
+    "network_policy": "macOS sandbox-exec deny network*",
+    "tests": 25,
+    "result": "passed"
+  },
+  "untested_runtime_platforms": [
+    "Darwin-x86_64"
+  ],
+  "runtime_verification": [
+    {
+      "platform": "Darwin-arm64",
+      "tests": 25,
+      "result": "passed"
+    },
+    {
+      "platform": "Linux-x86_64",
+      "target": "Linux sandbox",
+      "uid": 10000,
+      "tests": 25,
+      "network": "seccomp process-tree deny socket/connect/sendto/sendmsg",
+      "result": "passed"
+    }
+  ]
+}

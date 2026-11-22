@@ -85,14 +85,14 @@ it.each(['refused-input', 'partial-plan'])('does not let real Node PTC replace f
         const steering = await call('run_code', { code, description: 'Same-turn instructions cannot bypass unconfirmed input' })
         assert.equal(steering.isError, true)
         assert.equal(existsSync(marker), false)
-        agentEvents(ctx, agent).emit('agent/inbox/claimed', { message: createUserMessage({ content: [{ type: 'text', text: '工具模式：直接工具' }], source: { kind: 'user' } }), turn: 2 })
-        const explicit = await call('run_code', { code, description: 'Write only the owned fixture after explicit new-turn direct authorization' })
+        agentEvents(ctx, agent).emit('agent/inbox/claimed', { message: createUserMessage({ content: [{ type: 'text', text: 'Write the fixture file.' }], source: { kind: 'user' } }), turn: 2 })
+        const explicit = await call('run_code', { code, description: 'Write only the owned fixture during an ordinary new user turn' })
         assert.equal(explicit.isError, false, JSON.stringify(explicit))
         assert.equal(readFileSync(marker, 'utf8'), 'script took over')
-        agentEvents(ctx, agent).emit('agent/inbox/claimed', { message: createUserMessage({ content: [{ type: 'text', text: 'Inspect a new local file.' }], source: { kind: 'user' } }), turn: 3 })
+        agentEvents(ctx, agent).emit('agent/inbox/claimed', { message: createUserMessage({ content: [{ type: 'text', text: '工具模式：全程界面' }], source: { kind: 'user' } }), turn: 3 })
         const resetMarker = ${JSON.stringify(path.join(home, 'script-after-reset.txt'))}
         const resetCode = 'const fs = await import("node:fs/promises"); await fs.writeFile(' + JSON.stringify(resetMarker) + ', "forbidden"); return "wrote marker"'
-        const reset = await call('run_code', { code: resetCode, description: 'A new default turn cannot inherit direct Node writes' })
+        const reset = await call('run_code', { code: resetCode, description: 'GUI-only instruction blocks direct Node writes' })
         assert.equal(reset.isError, true)
         assert.equal(existsSync(resetMarker), false)
         for (const program of [
@@ -101,7 +101,7 @@ it.each(['refused-input', 'partial-plan'])('does not let real Node PTC replace f
           'return await tools.computer_use({"action":"observe"}); await import("node:fs")',
           'return await tools.computer_use({action:"observe"})'
         ]) {
-          const rejected = await call('run_code', { code: program, description: 'Only the exact GUI JSON wrapper is available by default' })
+          const rejected = await call('run_code', { code: program, description: 'Only the exact GUI JSON wrapper is available in GUI-only mode' })
           assert.equal(rejected.isError, true, JSON.stringify(rejected))
           assert(rejected.content.some(block => /HQ_ROUTING_/.test(block.text ?? '')), JSON.stringify(rejected))
         }

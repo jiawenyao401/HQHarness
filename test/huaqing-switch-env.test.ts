@@ -12,3 +12,10 @@ it('passes only the local Switch discovery location and deployment mode to Harne
     ),
   })
 })
+
+it('allows explicitly selected direct models without inheriting a Switch connector', () => {
+  expect(huaqingSwitchEnvironment('/test-user', true)).toEqual({
+    HQHARNESS_MODEL_SOURCE: 'direct',
+    HUAQING_SWITCH_CONNECTOR_PATH: undefined,
+  })
+})

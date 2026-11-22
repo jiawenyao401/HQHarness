@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { BAILIAN_TEST_MODEL_ARGUMENT, DESKTOP_VERSION_ARGUMENT, type AvailableRelease, type UpdateStatus } from '../shared/contracts'
+import { sidebarBrowserUrl, type SidebarBrowserReservation, type SidebarBrowserOpenRequest } from '../shared/sidebar-browser'
+import { BAILIAN_TEST_MODEL_ARGUMENT, DESKTOP_VERSION_ARGUMENT, DIRECT_MODELS_ARGUMENT, type AvailableRelease, type UpdateStatus } from '../shared/contracts'
 import { PRODUCT_NAME } from '../shared/brand'
 import { phoneIcon, updateIcon } from '../../.build/brand/ui-icons'
 import { setupDesktopStoragePersistence } from './desktop-storage'
@@ -180,7 +181,7 @@ contextBridge.exposeInMainWorld('hqWps', {
   stop: () => ipcRenderer.invoke('hq:wps:stop')
 })
 
-contextBridge.exposeInMainWorld('hqModelSource', process.argv.includes(BAILIAN_TEST_MODEL_ARGUMENT) ? 'bailian' : 'huaqing-switch')
+contextBridge.exposeInMainWorld('hqModelSource', process.argv.includes(BAILIAN_TEST_MODEL_ARGUMENT) ? 'bailian' : process.argv.includes(DIRECT_MODELS_ARGUMENT) ? 'direct' : 'huaqing-switch')
 
 contextBridge.exposeInMainWorld('hqTeamModelAccess', {
   status: () => ipcRenderer.invoke('hq:model-access:status'),
@@ -592,6 +593,20 @@ window.addEventListener('pagehide', () => {
 contextBridge.exposeInMainWorld(
   'dshDesktop',
   Object.freeze({
+    protocolVersion: 1,
+    browser: Object.freeze({
+      acquire: (workspace: string): Promise<SidebarBrowserReservation> => ipcRenderer.invoke('sidebar-browser:acquire', workspace),
+      release: (lease: string): Promise<void> => ipcRenderer.invoke('sidebar-browser:release', lease),
+      onOpenRequested: (lease: string, listener: (url: string) => void): (() => void) => {
+        const receive = (_event: Electron.IpcRendererEvent, request: SidebarBrowserOpenRequest): void => {
+          if (request?.lease !== lease) return
+          const url = sidebarBrowserUrl(request.url)
+          if (url) listener(url)
+        }
+        ipcRenderer.on('sidebar-browser:open-requested', receive)
+        return () => ipcRenderer.removeListener('sidebar-browser:open-requested', receive)
+      }
+    }),
     desktopVersion: process.argv.find(arg => arg.startsWith(DESKTOP_VERSION_ARGUMENT))
       ?.slice(DESKTOP_VERSION_ARGUMENT.length),
     restartHarness: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('harness:restart'),

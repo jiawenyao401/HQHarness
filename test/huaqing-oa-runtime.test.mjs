@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { electronExecutable } from '../scripts/electron-node-loader.mjs'
+import { resolveTestNodeExecutable } from './node-executable'
 import { HarnessRuntime } from '../src/main/runtime/harness-runtime'
 import { createHuaqingOaFixture } from './fixtures/huaqing-oa.mjs'
 
@@ -18,7 +19,7 @@ it('discovers the installed reimbursement skill and calls the bundled CLI throug
   let runtime
   try {
     fixture = await createHuaqingOaFixture(home)
-    const executable = electronExecutable(root)
+    const executable = process.platform === 'linux' ? resolveTestNodeExecutable() : electronExecutable(root)
     const cli = join(root, '.build/huaqing-cli/dist/cli.js')
     const env = { ...process.env, ...fixture.env, ELECTRON_RUN_AS_NODE: '1' }
     delete env.HUAQING_CREDENTIAL_MASTER_KEY
@@ -53,13 +54,23 @@ export async function apply(ctx) {
   agent.session.append('turn/start', { turn: 1 })
   const denied = await call('fixture-denied', 'oa.expense.draft', draft, { confirm: true, idempotencyKey: 'fixture-draft' })
   agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-  const skill = await ctx.skills.get('oa-workflow-expense')
-  console.log('HUAQING_OA_PROBE:' + JSON.stringify({ result, preview, denied, hasDraftInstructions: skill?.content.includes('oa expense draft') }))
+  const skill = await ctx.skills.get('oa-workflow-travel-expense-reimbursement')
+  const travelSkill = await ctx.skills.get('oa-travel-reimbursement')
+  const travelReference = await call('fixture-travel-reference', 'skill.reference', { name: 'oa-travel-reimbursement', file: 'SKILL.md' })
+  const partialReference = await call('fixture-partial-reference', 'skill.reference', { name: 'oa-travel-reimbursement', file: 'references/partial-save.md' })
+  const ledger = await call('fixture-ledger', 'travel.check', { days: [{ date: '2026-11-02', subsidyAmount: '0.00', subsidyBasis: 'Fixture explicitly claims no subsidy' }], invoices: [] })
+  const workflowPlan = await call('fixture-workflow-plan', 'schema', { operation: 'oa.workflow.plan' })
+  console.log('HUAQING_OA_PROBE:' + JSON.stringify({ result, preview, denied, hasDraftInstructions: skill?.content.includes('oa expense draft'),
+    travelSkillLoaded: Boolean(travelSkill?.content && travelReference.value?.content.includes(travelSkill.content.trim())),
+    partialReferenceLoaded: !partialReference.isError && Boolean(partialReference.value?.content), ledger: ledger.value, workflowPlan: workflowPlan.value }))
 }
 `)
     const source = await readFile(join(root, 'build/dsh-desktop.patch.yml'), 'utf8')
     const patch = join(home, 'probe.patch.yml')
-    await writeFile(patch, `${source}\n- insert:\n    - id: huaqing-oa-probe\n      name: ${JSON.stringify(pathToFileURL(probe).href)}\n`)
+    const platformPatch = process.platform === 'linux'
+      ? '\n- id: dsh-desktop-office\n  disabled: true\n- id: dsh-ppt-composer\n  disabled: true\n'
+      : ''
+    await writeFile(patch, `${source}${platformPatch}\n- insert:\n    - id: huaqing-oa-probe\n      name: ${JSON.stringify(pathToFileURL(probe).href)}\n`)
     runtime = new HarnessRuntime({
       dshEntryPath: join(root, 'node_modules/@deepseek-ai/dsh/lib/bin.js'),
       nodeEntryPath: join(root, 'build/harness-node-entry.mjs'),
@@ -85,10 +96,19 @@ export async function apply(ctx) {
       line = runtime.snapshot().logs.find(item => item.includes(marker))
       return Boolean(line)
     }, { timeout: 15_000, message: 'OA tool call did not finish' }).toBe(true)
-    const { result, preview, denied, hasDraftInstructions } = JSON.parse(line.slice(line.indexOf(marker) + marker.length))
+    const { result, preview, denied, hasDraftInstructions, travelSkillLoaded, partialReferenceLoaded, ledger, workflowPlan } = JSON.parse(line.slice(line.indexOf(marker) + marker.length))
+    expect(workflowPlan).toMatchObject({ id: 'oa.workflow.plan', effects: ['read'] })
     expect(hasDraftInstructions).toBe(true)
+    expect(travelSkillLoaded).toBe(true)
+    expect(partialReferenceLoaded).toBe(true)
+    expect(ledger).toMatchObject({ valid: true, invoiceTotal: '0.00', reimbursementTotal: '0.00' })
     expect(result.isError, JSON.stringify(result)).toBe(false)
     expect(result.value.envelope.data.requestId).toBe(fixture.requestId)
+    const formLink = new URL(result.value.workflowLink.url)
+    expect(formLink.pathname).toBe(`/sp/workflow/flowpage/view/${fixture.requestId}`)
+    expect(formLink.searchParams.get('requestId')).toBe(fixture.requestId)
+    expect([...formLink.searchParams.keys()]).toEqual(['requestId'])
+
     expect(preview.value?.envelope?.data, JSON.stringify(preview)).toMatchObject({ dryRun: true, execution: null })
     expect(denied).toMatchObject({ isError: true, error: { info: { code: 'HUAQING_OA_APPROVAL_REQUIRED' } } })
     expect(fixture.requests.some(request => request.operator === fixture.operatorId)).toBe(true)
@@ -107,7 +127,7 @@ export async function apply(ctx) {
     }
     const session = await rpc('session/create', {})
     const { skills } = await rpc('skills/list', { sessionId: session.sessionId })
-    expect(skills).toEqual(expect.arrayContaining(['oa-workflow-expense', 'oa-invoice', 'oa-file', 'huaqing-shared'].map(name => (
+    expect(skills).toEqual(expect.arrayContaining(['oa-travel-reimbursement', 'oa-workflow-travel-expense-reimbursement', 'oa-invoice', 'oa-file', 'huaqing-shared'].map(name => (
       expect.objectContaining({ name, modelInvocable: true })
     ))))
     expect(skills.map(skill => skill.name)).not.toContain('huaqing-qcc')
@@ -115,6 +135,6 @@ export async function apply(ctx) {
   } finally {
     await runtime?.stop()
     await fixture?.close()
-    await rm(home, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 }, 65_000)

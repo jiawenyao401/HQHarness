@@ -21,6 +21,13 @@ Changing a default affects new sessions. Editing/deleting a connection invalidat
 
 ## Validation
 
+For source-checkout testing with a supplied API key, launch Electron with
+`--hqharness-direct-models`. This explicit development option restores the
+existing native model and credential editors and uses the official Harness
+provider adapters. It does not start Switch or change the normal startup
+default. Installed builds ignore this option. Configure the endpoint and key
+in an isolated test user-data directory; credentials must not enter the repository.
+
 The final macOS arm64 package was built, opened with an isolated user-data directory, and checked for the fixed source and absent model configuration section. Its ASAR contains the new connector and both replayable policy seams.
 
 Six targeted test files passed 35 tests, including offline startup default, empty default, discovery validation, existing onboarding and real focused-client runtime. Node TypeScript checking, build, target verification and electron-builder directory packaging passed. A source-only clean copy passed full npm ci with postinstall patch replay; standard build regenerates required Office/PPT payloads before runtime tests.

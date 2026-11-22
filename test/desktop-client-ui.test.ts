@@ -87,7 +87,7 @@ describe('HQHarness client slot occupants', () => {
     const disposeTheme = vi.fn()
     const overrideTokens = vi.fn(() => disposeTheme)
     const disposers: Array<() => void> = []
-    plugin.apply({ slots, theme: { overrideTokens }, effect: (setup: () => (() => void) | undefined) => {
+    plugin.apply({ inject: () => undefined, slots, theme: { overrideTokens }, effect: (setup: () => (() => void) | undefined) => {
       disposeStyle = setup()
       if (disposeStyle) disposers.push(disposeStyle)
     } })
@@ -115,7 +115,7 @@ describe('HQHarness client slot occupants', () => {
     const sidebarName = registrations.find(
       ({ config }) => config.name === 'sidebar.brand.name'
     )!.component({})
-    expect(sidebarName).toBeNull()
+    expect(sidebarName).toBe('Huaqing Desktop')
 
     const sidebarMark = registrations.find(
       ({ config }) => config.name === 'sidebar.brand.mark'

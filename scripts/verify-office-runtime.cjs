@@ -16,7 +16,12 @@ async function verifyOfficeRuntime(resources, executable, smokeScript = path.joi
   const options = { cwd: scratch, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 120_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }
   try {
     await execFile(executable, [path.join(__dirname, 'office-runtime', 'probe.cjs'), path.join(resources, 'app.asar'), resources], options)
-    await execFile(python, ['-I', '-B', smokeScript, scratch, metadata], options)
+    // A newly packaged Windows Python environment can take several minutes
+    // to load its native Office modules on the first run.
+    await execFile(python, ['-I', '-B', smokeScript, scratch, metadata], {
+      ...options,
+      timeout: process.platform === 'win32' ? 360_000 : options.timeout
+    })
     await execFile(python, ['-I', '-B', '-m', 'pip', 'check'], options)
     const checker = path.join(resources, 'office-runtime', 'office-skills', 'scripts', 'check_office.py')
     const cli = path.join(resources, 'office-cli.mjs')

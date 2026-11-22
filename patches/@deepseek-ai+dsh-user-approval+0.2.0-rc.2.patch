@@ -1,0 +1,170 @@
+diff --git a/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js b/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js
+index d48f06f..17cbab0 100644
+--- a/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js
+@@ -34,11 +34,12 @@ const OUTCOMES = [
+ 	"unavailable"
+ ];
+ /** Every {@link ApprovalPolicy}, for option advertisement and runtime validation of untrusted policy strings. */
+-const APPROVAL_POLICIES = ["ask", "never"];
++const APPROVAL_POLICIES = ["ask", "never", "always"];
+ /** Model-facing statement for the deterministic `'never'` policy. */
+ const NEVER_SENTENCE = "Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).";
+ /** Model-facing statement for an interactive policy that may still fail closed. */
+ const ASK_SENTENCE = "Approval policy: ask. Operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.";
++const ALWAYS_SENTENCE = "Approval policy: always. Approval requests are automatically allowed. Decide and proceed autonomously within the user request and the available tool and sandbox constraints.";
+ /**
+ * Whether the log currently sits inside an open turn (a `turn/start` not yet
+ * closed by a `turn/end`) — the {@link ApprovalService.request} precondition.
+@@ -61,7 +62,7 @@ function hasOpenTurn(session) {
+ * @param policy - the policy in effect until the next switch.
+ */
+ function setApprovalPolicy(session, policy) {
+-	if (!APPROVAL_POLICIES.includes(policy)) throw new TypeError("approval policy must be one of \"ask\" or \"never\"");
++	if (!APPROVAL_POLICIES.includes(policy)) throw new TypeError("approval policy must be one of \"ask\", \"never\", or \"always\"");
+ 	session.append("approval/policy", { policy });
+ }
+ /**
+@@ -71,7 +72,7 @@ function setApprovalPolicy(session, policy) {
+ */
+ var ApprovalService = class extends Service {
+ 	config;
+-	static Config = z.object({ policy: z.union(["ask", "never"]).default("ask") });
++	static Config = z.object({ policy: z.union(["ask", "never", "always"]).default("ask") });
+ 	constructor(ctx, config) {
+ 		super(ctx, "approval");
+ 		this.config = config;
+@@ -83,7 +84,7 @@ var ApprovalService = class extends Service {
+ 				text: (context) => {
+ 					const agent = context.agent;
+ 					if (agent === void 0) return "";
+-					return effective(agent) === "never" ? NEVER_SENTENCE : ASK_SENTENCE;
++					return effective(agent) === "always" ? ALWAYS_SENTENCE : effective(agent) === "never" ? NEVER_SENTENCE : ASK_SENTENCE;
+ 				}
+ 			});
+ 		});
+@@ -173,6 +174,7 @@ var ApprovalService = class extends Service {
+ 		const signal = req.signal;
+ 		if (signal?.aborted) return "cancelled";
+ 		if (this.effectivePolicy(session) === "never") return "rejected";
++		if (this.effectivePolicy(session) === "always") return "allowed-once";
+ 		const answer = Promise.resolve().then(() => this.ctx.waterfall(scopeTarget(req.agent, req.agent), "approval/request", req, () => Promise.resolve("unavailable"))).then((outcome) => OUTCOMES.includes(outcome) ? outcome : "unavailable", () => "unavailable");
+ 		if (signal === void 0) return answer;
+ 		return await new Promise((resolve) => {
+diff --git a/node_modules/@deepseek-ai/dsh-user-approval/lib/invariant.js b/node_modules/@deepseek-ai/dsh-user-approval/lib/invariant.js
+index 9b33b77..095780c 100644
+--- a/node_modules/@deepseek-ai/dsh-user-approval/lib/invariant.js
++++ b/node_modules/@deepseek-ai/dsh-user-approval/lib/invariant.js
+@@ -34,11 +34,12 @@ const OUTCOMES = [
+ 	"unavailable"
+ ];
+ /** Every {@link ApprovalPolicy}, for option advertisement and runtime validation of untrusted policy strings. */
+-const APPROVAL_POLICIES = ["ask", "never"];
++const APPROVAL_POLICIES = ["ask", "never", "always"];
+ /** Model-facing statement for the deterministic `'never'` policy. */
+ const NEVER_SENTENCE = "Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).";
+ /** Model-facing statement for an interactive policy that may still fail closed. */
+ const ASK_SENTENCE = "Approval policy: ask. Operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.";
++const ALWAYS_SENTENCE = "Approval policy: always. Approval requests are automatically allowed. Decide and proceed autonomously within the user request and the available tool and sandbox constraints.";
+ /**
+ * Whether the log currently sits inside an open turn (a `turn/start` not yet
+ * closed by a `turn/end`) — the {@link ApprovalService.request} precondition.
+@@ -61,12 +62,12 @@ function hasOpenTurn(session) {
+ * @param policy - the policy in effect until the next switch.
+ */
+ function setApprovalPolicy(session, policy) {
+-	if (!APPROVAL_POLICIES.includes(policy)) throw new TypeError("approval policy must be one of \"ask\" or \"never\"");
++	if (!APPROVAL_POLICIES.includes(policy)) throw new TypeError("approval policy must be one of \"ask\", \"never\", or \"always\"");
+ 	session.append("approval/policy", { policy });
+ }
+ (class extends Service {
+ 	config;
+-	static Config = z.object({ policy: z.union(["ask", "never"]).default("ask") });
++	static Config = z.object({ policy: z.union(["ask", "never", "always"]).default("ask") });
+ 	constructor(ctx, config) {
+ 		super(ctx, "approval");
+ 		this.config = config;
+@@ -78,7 +79,7 @@ function setApprovalPolicy(session, policy) {
+ 				text: (context) => {
+ 					const agent = context.agent;
+ 					if (agent === void 0) return "";
+-					return effective(agent) === "never" ? NEVER_SENTENCE : ASK_SENTENCE;
++					return effective(agent) === "always" ? ALWAYS_SENTENCE : effective(agent) === "never" ? NEVER_SENTENCE : ASK_SENTENCE;
+ 				}
+ 			});
+ 		});
+@@ -168,6 +169,7 @@ function setApprovalPolicy(session, policy) {
+ 		const signal = req.signal;
+ 		if (signal?.aborted) return "cancelled";
+ 		if (this.effectivePolicy(session) === "never") return "rejected";
++		if (this.effectivePolicy(session) === "always") return "allowed-once";
+ 		const answer = Promise.resolve().then(() => this.ctx.waterfall(scopeTarget(req.agent, req.agent), "approval/request", req, () => Promise.resolve("unavailable"))).then((outcome) => OUTCOMES.includes(outcome) ? outcome : "unavailable", () => "unavailable");
+ 		if (signal === void 0) return answer;
+ 		return await new Promise((resolve) => {
+diff --git a/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.d.ts b/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.d.ts
+index ceac86e..72444eb 100644
+--- a/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.d.ts
++++ b/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.d.ts
+@@ -51,7 +51,7 @@ export type { ApprovalOutcome } from './types.ts';
+  *   deterministically. The strict headless stance (CI, unattended runs) and
+  *   the policy whose outcome is knowable without asking.
+  */
+-export type ApprovalPolicy = 'ask' | 'never';
++export type ApprovalPolicy = 'ask' | 'never' | 'always';
+ /** Every {@link ApprovalPolicy}, for option advertisement and runtime validation of untrusted policy strings. */
+ export declare const APPROVAL_POLICIES: readonly ApprovalPolicy[];
+ /**
+diff --git a/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.js b/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.js
+index 7e3b95e..bbe4a51 100644
+--- a/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.js
++++ b/node_modules/@deepseek-ai/dsh-user-approval/lib/types/index.js
+@@ -14,11 +14,12 @@ export { ApprovalRequestId } from "./types.js";
+ /** Every {@link ApprovalOutcome}, for runtime normalization of answerer returns. */
+ const OUTCOMES = ['allowed-once', 'rejected', 'cancelled', 'unavailable'];
+ /** Every {@link ApprovalPolicy}, for option advertisement and runtime validation of untrusted policy strings. */
+-export const APPROVAL_POLICIES = ['ask', 'never'];
++export const APPROVAL_POLICIES = ['ask', 'never', 'always'];
+ /** Model-facing statement for the deterministic `'never'` policy. */
+ const NEVER_SENTENCE = 'Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).';
+ /** Model-facing statement for an interactive policy that may still fail closed. */
+ const ASK_SENTENCE = 'Approval policy: ask. Operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.';
++const ALWAYS_SENTENCE = 'Approval policy: always. Approval requests are automatically allowed. Decide and proceed autonomously within the user request and the available tool and sandbox constraints.';
+ /**
+  * Whether the log currently sits inside an open turn (a `turn/start` not yet
+  * closed by a `turn/end`) — the {@link ApprovalService.request} precondition.
+@@ -45,7 +46,7 @@ function hasOpenTurn(session) {
+  */
+ export function setApprovalPolicy(session, policy) {
+     if (!APPROVAL_POLICIES.includes(policy)) {
+-        throw new TypeError('approval policy must be one of "ask" or "never"');
++        throw new TypeError('approval policy must be one of "ask", "never", or "always"');
+     }
+     session.append('approval/policy', { policy });
+ }
+@@ -57,7 +58,7 @@ export function setApprovalPolicy(session, policy) {
+ export class ApprovalService extends Service {
+     config;
+     static Config = z.object({
+-        policy: z.union(['ask', 'never']).default('ask'),
++        policy: z.union(['ask', 'never', 'always']).default('ask'),
+     });
+     constructor(ctx, config) {
+         super(ctx, 'approval');
+@@ -75,7 +76,7 @@ export class ApprovalService extends Service {
+                     if (agent === undefined)
+                         return '';
+                     const policy = effective(agent);
+-                    return policy === 'never' ? NEVER_SENTENCE : ASK_SENTENCE;
++                    return policy === 'always' ? ALWAYS_SENTENCE : policy === 'never' ? NEVER_SENTENCE : ASK_SENTENCE;
+                 },
+             });
+         });
+@@ -177,6 +178,8 @@ export class ApprovalService extends Service {
+         // of registration order — only the service's own request path can.
+         if (this.effectivePolicy(session) === 'never')
+             return 'rejected';
++        if (this.effectivePolicy(session) === 'always')
++            return 'allowed-once';
+         // Enter the promise chain BEFORE dispatching: a listener that throws
+         // SYNCHRONOUSLY (before its first await) must land in the same rejection
+         // path as an async one — `Promise.resolve(call())` would let it escape

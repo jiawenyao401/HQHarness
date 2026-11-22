@@ -119,7 +119,7 @@ For the internal test only, point `HQHARNESS_BAILIAN_TEST_KEY_FILE` at an absolu
 HQHARNESS_BAILIAN_TEST_KEY_FILE=/absolute/private/key.json npm run package:dev:mac:arm64
 ```
 
-Internal artifacts use the `hqharness-bailian-internal` filename prefix. New sessions display `qwen3.8-27b-nvfp4` and send requests to Bailian model ID `qwen3.8-flash`. Only the explicitly marked packaged development build reads the bundled credential. Restrict access to the installer and installed app because recipients can extract the temporary credential. After internal testing, revoke the key in Bailian and remove the credential-bearing installers, unpacked apps and copies. Rebuild with `HQHARNESS_BAILIAN_TEST_KEY_FILE` unset to generate a normal development package.
+Internal artifacts use the `hqharness-bailian-internal` filename prefix. New sessions display `Qwen3.8 Flash` and send requests to Bailian model ID `qwen3.8-flash`. Only the explicitly marked packaged development build reads the bundled credential. Restrict access to the installer and installed app because recipients can extract the temporary credential. After internal testing, revoke the key in Bailian and remove the credential-bearing installers, unpacked apps and copies. Rebuild with `HQHARNESS_BAILIAN_TEST_KEY_FILE` unset to generate a normal development package.
 
 ## Contribution hygiene
 

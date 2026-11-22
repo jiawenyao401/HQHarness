@@ -1,0 +1,26 @@
+services:
+  harness:
+    build:
+      context: ../..
+      dockerfile: deploy/web/Dockerfile
+    image: hqharness-web:20261117
+    container_name: hqharness-web
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${HQHARNESS_BIND_IP:-0.0.0.0}:${HQHARNESS_WEB_PORT:-18090}:3080"
+    environment:
+      HQHARNESS_WEB_TRUSTED_HOSTS: ${HQHARNESS_WEB_TRUSTED_HOSTS:?Set the browser host and port}
+    volumes:
+      - ./data:/data
+      - ./workspace:/workspace
+      - ./secrets:/run/secrets:ro
+    shm_size: 256mb
+    mem_limit: 3g
+    cpus: 2
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/').then(r=>{if(r.status>=500)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      start_period: 60s
+      retries: 3

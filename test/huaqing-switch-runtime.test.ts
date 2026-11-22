@@ -10,7 +10,7 @@ import { HarnessRuntime } from '../src/main/runtime/harness-runtime'
 import { resolveTestNodeExecutable } from './node-executable'
 import { projectRoot } from './patch-path'
 
-it('hides and rejects direct providers in the actual Harness LLM service', async () => {
+it.each([false, true])('enforces the selected provider mode in the actual Harness LLM service (direct=%s)', async directModels => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'hq-switch-policy-')))
   const moduleUrl = (name: string) => pathToFileURL(join(projectRoot, 'node_modules', name, 'lib/index.js')).href
   const config = join(home, 'cordis.json')
@@ -28,14 +28,14 @@ it('hides and rejects direct providers in the actual Harness LLM service', async
           providerInfo: () => ({ id: provider, name: provider }),
           providerRetryPolicy: () => undefined
         })
-        assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id), ['huaqing-switch'])
-        await assert.rejects(ctx.llm.resolveModelInfo('legacy', 'fixture'), error => error.code === 'HUAQING_SWITCH_REQUIRED')
+        assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id), ${JSON.stringify(directModels ? ['legacy', 'huaqing-switch'] : ['huaqing-switch'])})
+        ${directModels ? '' : "await assert.rejects(ctx.llm.resolveModelInfo('legacy', 'fixture'), error => error.code === 'HUAQING_SWITCH_REQUIRED')"}
         console.log('SWITCH_PROVIDER_POLICY_PASS')
       } finally { await ctx.fiber.dispose() }
     `)
     const result = spawnSync(process.execPath, [join(projectRoot, 'build/harness-node-entry.mjs'), entry], {
       cwd: home,
-      env: { ...process.env, DSH_HOME: home, ...huaqingSwitchEnvironment(home) },
+      env: { ...process.env, DSH_HOME: home, ...huaqingSwitchEnvironment(home, directModels) },
       encoding: 'utf8',
       timeout: 15_000
     })

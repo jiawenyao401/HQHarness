@@ -1,0 +1,13 @@
+{
+  "SHA256SUMS": "677e8eb9a02fd2156d16ed6646ea5aeddc7066619327eb215898292d75131dcd",
+  "SKILL.md": "83dab90bb39ad72e119e0f4563742d0cf641510a94dd62ed1a7d26e1859eb9c1",
+  "THIRD_PARTY_NOTICES.md": "6ee21ebb0da3d8f6e70a57664667f89949d3cf97feb9d1affe9883bba22f86c8",
+  "agents/openai.yaml": "020b17f79d17185c3741a0ad64ce760509ac3c084c35b6f036526fa45a4b49cb",
+  "dependencies.lock.json": "556b241c8d25aeb353d63b8deea7dd71822e027fb4df5bc03e5b0f1898b56f3b",
+  "scripts/parse.py": "1e95d696570d02f580da2a41520908ac32593a28ad83f475e9e90df883c65e5f",
+  "tests/test_parser.py": "92f4c7819c3d3ce0c29bafd42fc9e0571b79b12c682c89501d2c4723c224613b",
+  "vendor/defusedxml-0.7.1-py2.py3-none-any.whl": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61",
+  "vendor/pypdf-6.18.1-py3-none-any.whl": "ee93a2665670ecf57ee81d197a4ca548f3dc15f9cefc56e59b8140866aaa3de5",
+  "vendor/typing_extensions-4.15.0-py3-none-any.whl": "f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548",
+  "scripts/parse_ofd_batch.py": "ab1aa65c5477c97bb61a189b51f4fb839d9cd89d75a05c177a5ebfff15f7da9a"
+}

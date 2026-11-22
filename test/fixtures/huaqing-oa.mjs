@@ -8,8 +8,19 @@ const paths = {
   authorize: ['GET', '/oauth2/authorize'],
   token: ['POST', '/oauth2/access_token'],
   person: ['POST', '/api/hrm/restful/queryEmployee'],
+  mine: ['POST', '/api/workflow/list/paService/v1/getMyWorkflowRequestList'],
   todo: ['POST', '/api/workflow/list/paService/v1/getToDoWorkflowRequestList'],
-  detail: ['GET', '/api/fna/workflow/core/paService/v1/getWorkflowRequest']
+  detail: ['GET', '/api/fna/workflow/core/paService/v1/getWorkflowRequest'],
+  fields: ['GET', '/workflow/v2/getFieldById'],
+  save: ['POST', '/api/workflow/core/paService/v1/saveFormData'],
+  creatable: ['POST', '/api/workflow/list/paService/v1/getCreateWorkflowList'],
+  formInfo: ['POST', '/api/workflow/pathdef/openapi/getFormInfo'],
+  create: ['POST', '/api/workflow/core/paService/v1/doCreateRequest'],
+  invoiceOriginal: ['POST', '/api/inc/file/v1/uploadFileSpilit'],
+  invoiceOcr: ['POST', '/api/inc/biz/v1/ocr'],
+  invoiceSync: ['POST', '/api/inc/biz/v1/sync'],
+  invoiceGet: ['POST', '/api/inc/biz/v1/get'],
+  upload: ['POST', '/api/file/v2/common/upload']
 }
 
 async function readBody(request) {
@@ -21,13 +32,17 @@ async function readBody(request) {
     chunks.push(chunk)
   }
   if (!size) return {}
+  if (request.headers['content-type']?.startsWith('multipart/form-data;')) {
+    const text = Buffer.concat(chunks).toString('utf8')
+    return { access_token: /name="access_token"\r\n\r\n([^\r]+)/u.exec(text)?.[1], contentTypeOfd: text.includes('Content-Type: application/ofd'), nameOfd: /filename="[^"]+\.ofd"/u.test(text), userid: /name="userid"\r\n\r\n([^\r]+)/u.exec(text)?.[1], multipart: true }
+  }
   // Preserve decimal OA identifiers above JavaScript's safe integer range.
   return JSON.parse(Buffer.concat(chunks).toString('utf8'), (_key, value, context) => (
     typeof value === 'number' ? context.source : value
   ))
 }
 
-export async function createHuaqingOaFixture(directory) {
+export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
   const root = await realpath(directory)
   const configPath = join(root, 'config.json')
   const profile = 'oa-test'
@@ -63,7 +78,27 @@ export async function createHuaqingOaFixture(directory) {
       if (body.app_key !== appKey || body.app_secret !== appSecret || body.code !== code || body.grant_type !== 'authorization_code') return send(401)
       return send(200, { errcode: 0, accessToken: access, refreshToken: 'SYNTHETIC_REFRESH', expires_in: 7200 })
     }
-    if (url.searchParams.get('access_token') !== access) return send(401)
+    if (travelDraft?.invoiceGateway && route?.startsWith('invoice')) {
+      const gateway = travelDraft.invoiceGateway
+      const receipt = fields => ({ message: { errcode: 0 }, data: fields })
+      const info = { id: gateway.infoId, number: gateway.number, modify_info: { del: '0' },
+        comm_info: { pro: { date: gateway.date, sreim: '0', valid: '1' },
+          price: { total: gateway.totalAmount, treim: '0.00', zreim: '0.00' }, buyer: { company: gateway.buyer } } }
+      if (operator !== operatorId || (body.access_token ?? url.searchParams.get('access_token')) !== access) return send(401)
+      if (route === 'invoiceOriginal') {
+        if (!body.multipart || !body.contentTypeOfd || !body.nameOfd) return send(400)
+        gateway.uploaded = (gateway.uploaded ?? 0) + 1
+        return send(200, receipt({ id: 'synthetic-ofd-blob', fileType: 'ofd', ocrMap: 'synthetic-map' }))
+      }
+      if (route === 'invoiceOcr') {
+        if (!gateway.uploaded || body.fileTypeStr !== 'ofd' || body.image_index !== 'synthetic-ofd-blob') return send(400)
+        if (body.is_save === '0') gateway.admitted = true
+        return send(200, receipt({ infos: [{ ret: { ret: '0' }, info }] }))
+      }
+      if (route === 'invoiceSync') return send(200, receipt({ total: gateway.admitted ? 1 : 0, infos: gateway.admitted ? [info] : [] }))
+      if (route === 'invoiceGet') return send(200, receipt({ infos: gateway.admitted ? [{ ret: { ret: '0' }, info }] : [] }))
+    }
+    if ((route === 'formInfo' ? body.access_token : url.searchParams.get('access_token')) !== access) return send(401)
     if (route === 'person') {
       const matched = operator === operatorId || body.nameLikeList?.includes(operatorName)
       const current = Number(body.current ?? 1)
@@ -71,6 +106,95 @@ export async function createHuaqingOaFixture(directory) {
       return send(200, { errcode: 0, data: { current, pageSize: Number(body.pageSize ?? 100), total: matched ? 1 : 0, data: rows } })
     }
     if (operator !== operatorId) return send(403)
+    if (travelDraft && route === 'creatable') return send(200, { errcode: 0, data: Number(body.wfpCode) === 1
+      ? [{ id: '17', workflowName: '差旅费报销', formId: travelDraft.formId, curAccountCreateAble: true }] : [] })
+    if (travelDraft && route === 'formInfo') {
+      const fields = Object.values(travelDraft.mapping).map(field => ({ id: field.fieldId, ...field,
+        formId: travelDraft.formId, required: false, delete: false, fieldLabel: field.dataKey }))
+      return send(200, { errcode: 0, mainFormList: [{ id: travelDraft.formId, module: 'workflow' }],
+        mainFieldList: fields.filter(field => field.subFormId === '-1'),
+        detailFieldList: fields.filter(field => field.subFormId !== '-1').map(field => ({ ...field, detail: true, detailTableId: field.subFormId })) })
+    }
+    if (dynamic) {
+      const workflows = dynamic.workflows
+      if (route === 'upload') {
+        if (!body.multipart) return send(400)
+        dynamic.uploads ??= []
+        const fileid = `SYNTHETIC_FILE_${dynamic.uploads.length + 1}`
+        dynamic.uploads.push(fileid)
+        return send(200, { errcode: 0, data: { fileid, name: 'support.pdf', extName: 'pdf' } })
+      }
+      if (route === 'creatable') return send(200, { errcode: 0, data: Number(body.wfpCode) === 1
+        ? workflows.filter(flow => flow.visible !== false).map(flow => ({ id: flow.id, workflowName: flow.name, formId: flow.formId, curAccountCreateAble: true })) : [] })
+      if (route === 'formInfo' || route === 'fields') {
+        const flow = workflows.find(flow => route === 'formInfo' ? flow.id === body.workflowId : flow.formId === url.searchParams.get('id'))
+        if (!flow) return send(404)
+        if (route === 'fields') return send(200, { errcode: 0, formFields: flow.fields.filter(field => field.delete !== true) })
+        return send(200, { errcode: 0, mainFormList: [{ id: flow.formId, module: 'workflow' }],
+          mainFieldList: flow.fields.filter(field => field.subFormId === '-1').map(field => ({ ...field, formId: flow.formId, fieldLabel: field.name })),
+          detailFieldList: flow.fields.filter(field => field.subFormId !== '-1').map(field => ({ ...field, formId: flow.formId, fieldLabel: field.name, detail: true, detailTableId: field.subFormId })) })
+      }
+      if (route === 'create') {
+        const flow = workflows.find(flow => flow.id === body.workflowId)
+        if (!flow || body.isnextflow != 0 || body.formData.formId !== flow.formId) return send(400)
+        const id = String(9007199254740994000n + BigInt(dynamic.creates.length))
+        const draft = { id, flow, rows: body.formData.dataDetails.map(row => ({ ...row,
+          subFormId: flow.fields.find(field => field.id === row.fieldId)?.subFormId ?? '-1', dataOptions: row.dataOptions ?? [] })), owner: operatorId }
+        dynamic.creates.push(draft)
+        return send(200, { errcode: 0, requestId: id })
+      }
+      if (route === 'save' || route === 'detail') {
+        const id = route === 'save' ? body.requestId : url.searchParams.get('requestId')
+        const draft = dynamic.creates.find(draft => draft.id === id)
+        if (!draft) return send(404)
+        if (route === 'save') {
+          dynamic.saves.push(body)
+          for (const update of body.formData.dataDetails) {
+            const existing = draft.rows.find(row => row.fieldId === update.fieldId)
+            if (existing) Object.assign(existing, update)
+            else draft.rows.push({ ...update, subFormId: '-1', dataOptions: [] })
+          }
+          return send(200, { errcode: 0 })
+        }
+        return send(200, { errcode: 0, data: {
+          workflowBaseInfo: { requestId: draft.id, workflowId: draft.flow.id, userId: draft.owner, canEdit: draft.canEdit !== false, flowStatus: { desc: draft.status ?? '待提交' } },
+          workflowRequestLogs: [], formData: { id: '501', formId: draft.flow.formId, module: 'workflow', dataDetails: dynamic.corruptReadback
+            ? draft.rows.map(row => ({ ...row, content: 'Changed remotely' })) : draft.rows }
+        } })
+      }
+    }
+    if (route === 'fields' && travelDraft) return send(200, { errcode: 0, formFields: Object.values(travelDraft.mapping).map(field => ({
+      id: field.fieldId, dataKey: field.dataKey, componentKey: field.componentKey, subFormId: field.subFormId, required: false, delete: false
+    })) })
+    if (route === 'save' && travelDraft) {
+      if (body.requestId !== requestId || body.formData.formId !== travelDraft.formId) return send(400)
+      travelDraft.saves.push(body.formData)
+      for (const update of body.formData.dataDetails) {
+        const field = Object.values(travelDraft.mapping).find(field => field.fieldId === update.fieldId)
+        if (!field) return send(400)
+        const old = travelDraft.rows.find(row => row.fieldId === update.fieldId && String(row.dataIndex ?? '') === String(update.dataIndex ?? ''))
+        const row = { ...old, ...update, subFormId: field.subFormId,
+          ...(update.dataIndex ? { dataIndex: Number(update.dataIndex), rowId: String(2000 + Number(update.dataIndex)) } : {}),
+          content: update.content ?? null, dataOptions: update.dataOptions ?? [] }
+        if (old) travelDraft.rows[travelDraft.rows.indexOf(old)] = row
+        else travelDraft.rows.push(row)
+        for (const blank of travelDraft.blankFields ?? []) {
+          if (blank.subFormId === field.subFormId && update.dataIndex && !travelDraft.rows.some(row => row.fieldId === blank.fieldId && row.dataIndex === Number(update.dataIndex))) {
+            travelDraft.rows.push({ fieldId: blank.fieldId, subFormId: blank.subFormId, dataIndex: Number(update.dataIndex), rowId: String(2000 + Number(update.dataIndex)), content: null, dataOptions: [] })
+          }
+        }
+      }
+      travelDraft.afterSave?.()
+      return send(200, { errcode: 0 })
+    }
+    if (route === 'detail' && travelDraft?.historicalError && url.searchParams.get('requestId') === requestId) {
+      return send(200, { errcode: travelDraft.historicalError })
+    }
+    if (route === 'detail' && travelDraft) return send(200, { errcode: 0, data: {
+      workflowBaseInfo: { requestId: url.searchParams.get('requestId') === travelDraft.nextRequestId ? travelDraft.nextRequestId : requestId, workflowId: '17', userId: operatorId, flowStatus: { code: '6', desc: '待提交' }, canEdit: true },
+      workflowRequestLogs: [], formData: { id: '501', formId: travelDraft.formId, module: 'workflow', dataDetails: travelDraft.rows }
+    } })
+    if (route === 'mine') return send(200, { errcode: 0, data: Number(body.pageNo) === 1 ? [{ requestid: requestId, workflowid: '17' }] : [] })
     if (route === 'todo') {
       const items = Number(body.pageNo ?? 1) === 1 ? [{ requestid: JSON.rawJSON(requestId), requestname: 'Synthetic expense draft', workflowid: 17 }] : []
       return send(200, { errcode: 0, data: items })
@@ -103,7 +227,8 @@ export async function createHuaqingOaFixture(directory) {
       connections: { [profile]: {
         provider: 'oa', environment: 'test', baseUrl: `http://127.0.0.1:${server.address().port}${prefix}`,
         tenantKey: 'synthetic-tenant', corpId, operatorId,
-        appKeyRef: `file:${appKeyPath}`, appSecretRef: `file:${appSecretPath}`
+        appKeyRef: `file:${appKeyPath}`, appSecretRef: `file:${appSecretPath}`,
+        ...(travelDraft ? { travelExpense: { workflowId: '17', formId: travelDraft.formId, bindingVerification: 'creatable-workflow' } } : {})
       } }
     }
     const privateFile = { flag: 'wx', mode: 0o600 }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "离线解压 RAR / 7z / ZIP"
+  short_description: "离线查看、校验和解压压缩包，支持分卷与密码包，始终保留原包。"
+  default_prompt: "使用 $offline-archive-extractor 离线查看或解压压缩包，保留原包，输出到新目录并检查执行结果。"

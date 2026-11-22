@@ -275,6 +275,9 @@
     "@deepseek-ai/dsh-workflow-ptc": "0.2.0-rc.2",
     "@deepseek-ai/dsh-workspace": "0.2.0-rc.2",
     "@deepseek-ai/schemastery": "3.18.4",
+    "@modelcontextprotocol/client": "2.2.0",
+    "@modelcontextprotocol/server": "2.2.0",
+    "@napi-rs/canvas": "1.0.13",
     "@trycua/cua-driver": "0.28.0",
     "dsh-desktop-client-ui": "file:packages/dsh-desktop-client-ui",
     "dsh-desktop-hmr-fallback": "file:packages/dsh-desktop-hmr-fallback",
@@ -291,20 +294,20 @@
     "hqharness-automation": "file:packages/hqharness-automation",
     "hqharness-model-access": "file:packages/hqharness-model-access",
     "hqharness-oa-cli": "file:packages/hqharness-oa-cli",
+    "hqharness-wps": "file:packages/hqharness-wps",
     "lucide-react": "1.57.0",
+    "pdfjs-dist": "6.5.438",
     "pnpm": "10.34.5",
     "qrcode": "^1.5.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "ws": "^8.21.3",
-    "@modelcontextprotocol/server": "2.2.0",
-    "@modelcontextprotocol/client": "2.2.0",
     "saxes": "6.0.0",
-    "hqharness-wps": "file:packages/hqharness-wps"
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-dockkit": "0.2.0-rc.2",
     "@deepseek-ai/dsh-client-web": "0.2.0-rc.2",
+    "@electron/asar": "3.4.1",
     "@fontsource-variable/geist": "5.2.6",
     "@fontsource-variable/geist-mono": "5.2.6",
     "@fontsource-variable/noto-sans-sc": "5.3.1",
@@ -344,8 +347,7 @@
     "vite": "7.3.6",
     "vitest": "^4.1.10",
     "yaml": "^2.8.3",
-    "zustand": "4.4.7",
-    "@electron/asar": "3.4.1"
+    "zustand": "4.4.7"
   },
   "overrides": {
     "koffi": "3.1.5",
@@ -368,6 +370,7 @@
       "**/*.so.*",
       "**/spawn-helper",
       "**/@vscode/ripgrep-*/bin/rg",
+      "node_modules/hqharness-oa-cli/offline-skills/**/*",
       "node_modules/@deepseek-ai/libreoffice-kit-*/**/*",
       "node_modules/sherpa-onnx-*/**/*",
       ".build/ppt-runtime/packages/**/*"
@@ -505,7 +508,10 @@
       {
         "from": ".build/huaqing-cli",
         "to": "huaqing-cli",
-        "filter": ["**/*", "!node_modules{,/**/*}"]
+        "filter": [
+          "**/*",
+          "!node_modules{,/**/*}"
+        ]
       },
       {
         "from": ".build/huaqing-cli/node_modules",

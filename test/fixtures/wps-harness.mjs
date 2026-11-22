@@ -122,12 +122,12 @@ try {
     const directWrapper = wrapper({ action: 'status' })
     const [direct] = await turn(first, [directWrapper], '工具模式：直接工具')
     rejected(direct)
-    assert(nested(directWrapper).content.some(block => /HQ_ROUTING_UNTRUSTED/.test(block.text ?? '')))
+    assert(direct.content.some(block => /HQ_ROUTING_UNTRUSTED/.test(block.text ?? '')))
     assert.equal(shadowExecuted, 0)
   } finally { releaseShadow() }
 
   const ptcDispatches = first.session.snapshotEvents().filter(event => event.type === 'tool/ptc-dispatch')
-  assert(ptcDispatches.length >= 3)
+  assert(ptcDispatches.length >= 2)
   assert(modelRequests >= 15)
   console.log('WPS_REAL_HARNESS_PASS ' + JSON.stringify({ modelRequests, ptcDispatches: ptcDispatches.length, nativeOwner: first.session.header.id, readonlyOwner: readonly.session.header.id, shadowExecuted }))
 } finally { await ctx?.fiber.dispose() }

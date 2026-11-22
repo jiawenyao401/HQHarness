@@ -11,7 +11,7 @@ const API = 'openai-completions'
 const CONTEXT_WINDOW = 262_144
 const MAX_OUTPUT_TOKENS = 16_384
 
-export function applyBailian(ctx) {
+export async function applyBailian(ctx) {
   const endpoint = process.env.HQHARNESS_BAILIAN_URL ?? ''
   const token = process.env.HQHARNESS_BAILIAN_TOKEN ?? ''
   const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/v1$/u.exec(endpoint)?.[1]
@@ -21,7 +21,7 @@ export function applyBailian(ctx) {
     name: PROVIDER_NAME,
     models: [{
       id: MODEL,
-      name: 'qwen3.8-27b-nvfp4',
+      name: 'Qwen3.8 Flash',
       api: API,
       provider: PROVIDER,
       // Resolve the capability before streaming, including when the bridge is absent.
@@ -69,4 +69,7 @@ export function applyBailian(ctx) {
     resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(attachments, path => ctx.get('fs')?.processPathFromHostPath(path), ref)
   })
   ctx.effect(() => ctx.llm.registerAdapter([PROVIDER], adapter), 'Huaqing Desktop Bailian model')
+  if (ctx.agentDefaultModel.currentSelection().provider !== PROVIDER) {
+    await ctx.agentDefaultModel.saveSelection({ provider: PROVIDER, model: MODEL })
+  }
 }

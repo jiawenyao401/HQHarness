@@ -1,3 +1,4 @@
+import { prepareInvoiceOriginalCompatibility } from './invoice-original-compat.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, link, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -8,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { x as extractTar } from 'tar'
 import { electronExecutable } from '../electron-node-loader.mjs'
+import { prepareDraftFillCompatibility } from './draft-fill-compat.mjs'
+import { prepareDynamicWorkflowCompatibility } from './dynamic-workflow-compat.mjs'
 
 const execFileAsync = promisify(execFile)
 const project = resolve(import.meta.dirname, '../..')
@@ -60,7 +63,7 @@ async function unpack(bytes, directory) {
     'docs/generated/command-catalog.json',
     'examples/node-process.mjs',
     'skills/manifest.json',
-    'skills/oa-workflow-expense/SKILL.md'
+    'skills/oa-workflow-travel-expense-reimbursement/SKILL.md'
   ].map(file => access(join(directory, file))))
   return manifest.version
 }
@@ -103,10 +106,50 @@ async function prepare() {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(?:HUAQING_.*|NODE_OPTIONS|NODE_PATH)$/iu.test(key)
     ))
-    await execFileAsync(electronExecutable(project), [
-      join(staging, 'dist', 'cli.js'), 'skills', 'export', 'oa-workflow-expense',
-      '--target-dir', join(staging, 'oa-skills'), '--format', 'json', '--non-interactive'
-    ], { cwd: staging, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30_000, windowsHide: true })
+    await prepareDraftFillCompatibility(staging)
+    await prepareDynamicWorkflowCompatibility(staging)
+    await prepareInvoiceOriginalCompatibility(staging)
+    // Container builds run the same Node-compatible CLI without installing Electron.
+    const cliRuntime = process.env.HQHARNESS_CLI_PREPARE_RUNTIME === 'node' ? process.execPath : electronExecutable(project)
+    const exportedSkills = join(staging, 'oa-skills')
+    await mkdir(exportedSkills)
+    for (const skill of ['oa-workflow-travel-expense-reimbursement', 'oa-workflow-commuting-expense-reimbursement']) {
+      const closure = join(staging, `export-${skill}`)
+      await execFileAsync(cliRuntime, [
+        join(staging, 'dist', 'cli.js'), 'skills', 'export', skill,
+        '--target-dir', closure, '--format', 'json', '--non-interactive'
+      ], { cwd: staging, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30_000, windowsHide: true })
+      const installed = new Set(await readdir(exportedSkills))
+      for (const directory of await readdir(closure)) {
+        // Both closures are exported from the same validated archive.
+        if (!installed.has(directory)) await rename(join(closure, directory), join(exportedSkills, directory))
+      }
+      await rm(closure, { recursive: true })
+    }
+    // Installation-owned delivery guidance extends exported Skills without editing vendor input.
+    const workflowResult = await readFile(join(project, 'packages/hqharness-oa-cli/workflow-result.md'), 'utf8')
+    for (const entry of await readdir(exportedSkills, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^oa-workflow(?:-|$)/u.test(entry.name)) continue
+      const skillPath = join(exportedSkills, entry.name, 'SKILL.md')
+      await writeFile(skillPath, (await readFile(skillPath, 'utf8')).trimEnd() + '\n' + workflowResult)
+    }
+    const homeSkill = join(exportedSkills, 'oa-workflow-commuting-expense-reimbursement')
+    const homeTop = join(homeSkill, 'SKILL.md')
+    const homeEntry = await readFile(homeTop, 'utf8')
+    await writeFile(homeTop, homeEntry.replace('# 往返居住地费用报销', `# 往返居住地费用报销
+
+直接选择往返居住地费用报销。办理中不提问：按已核实事实先保存同一张草稿；缺事实不编造，最终在醒目草稿链接后集中列出请用户审查和手填的字段。真实保存/回读失败就如实说明。仅保存草稿，不提交审批。
+
+材料先复用 Huaqing attachment pre-read。PDF/OFD 等统一用内置 offline-document-parser（huaqing_offline_file 的 read_documents；OFD 可用 read_ofd）；外层压缩包用 extract_and_read。禁止绕到终端、通用 OCR 或其它解析器。保存原件路径、票面字段和 SHA-256，只有 PDF 已标记缺文字层的页面才补图。
+`))
+    const homeReference = join(homeSkill, 'references', 'home-travel.md')
+    const homeSteps = await readFile(homeReference, 'utf8')
+    await writeFile(homeReference, homeSteps
+      .replace('用 \`oa.file.inspect\` 传', '先复用 Huaqing attachment pre-read 或调用 huaqing_offline_file 的 read_documents；只在缺少原件文件摘要时才用 \`oa.file.inspect\` 传')
+      .replace('县名无匹配时保留原文并请用户确认 OA 市级选项。', '县名无匹配时保留原文，最终列为待手填。')
+      .replace('集中询问仍缺的事实。', '保存草稿后集中列出仍缺的事实；办理中不提问。')
+      .replace('扫描 PDF 的原件可读但票面无法提取时，直接用', '扫描 PDF 仅在指定离线解析器已确认缺文字层且补图仍不能读取时，才按此费用模板支持的专用入库能力用')
+      .replace('按实际结果列出已挂、被拒及仍需核实的票。', '同一原件最多一次实际上传/入库尝试；失败不重传、不换入口，不等待执行锁。OFD 若被专用入口拒绝，不伪造 infoId；先保存该模板可独立保存的草稿字段，最终列出票面和待手工关联信息。按实际结果列出已挂、被拒及仍需核实的票。'))
     await writeFile(join(staging, 'desktop-bundle.json'), `${JSON.stringify({
       ...lock, platform: process.platform, arch: process.arch
     }, null, 2)}\n`)

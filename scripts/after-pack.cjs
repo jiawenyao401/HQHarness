@@ -4,9 +4,11 @@ const { afterPack: verifyOfficeRuntime } = require('./verify-office-runtime.cjs'
 const { verifyAsarUnpack } = require('./verify-asar-unpack.cjs')
 const verifyPackagedWps = require('./verify-packaged-wps.cjs')
 const verifyPackagedHuaqingCli = require('./verify-packaged-huaqing-cli.cjs')
+const { prepareWindowsCrt } = require('./prepare-windows-crt.cjs')
 
 /** electron-builder afterPack: package-content gates run before signing. */
 module.exports = async function afterPack(context) {
+  await prepareWindowsCrt(context)
   const product = context.packager.appInfo.productFilename
   const mac = context.electronPlatformName === 'darwin' || context.electronPlatformName === 'mas'
   const contents = path.join(context.appOutDir, `${product}.app`, 'Contents')

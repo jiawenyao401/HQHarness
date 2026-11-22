@@ -1,0 +1,57 @@
+{
+  "codec-deflate.7z": {
+    "game/tool.exe": "fa905c9476dfb56ca2c0a6338df0405e15ea82d835493f2690332c3d4ef33de8",
+    "game/text.txt": "f3a02e8a9193cec9e7cb4cc75c460817fc9083d93e0556880e9359487db2f006",
+    "game/noise.bin": "50ce4257583304a09f9fb56b5aca78fd23a974b9fee82d9c1d590a5f13c7cc73"
+  },
+  "non-solid.7z": {
+    "empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "link": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "a.txt": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "dir/b.bin": "88c60095e52af747cef6a7b8fa5b98241dd09a001c61bdef9ab2ebd2935be23c",
+    "dir/nested/c.txt": "a3a5e715f0cc574a73c3f9bebb6bc24f32ffd5b67b387244c2c909da779a1478"
+  },
+  "copy.7z": {
+    "empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "link": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "a.txt": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "dir/b.bin": "88c60095e52af747cef6a7b8fa5b98241dd09a001c61bdef9ab2ebd2935be23c",
+    "dir/nested/c.txt": "a3a5e715f0cc574a73c3f9bebb6bc24f32ffd5b67b387244c2c909da779a1478"
+  },
+  "codec-ppmd.7z": {
+    "game/tool.exe": "fa905c9476dfb56ca2c0a6338df0405e15ea82d835493f2690332c3d4ef33de8",
+    "game/text.txt": "f3a02e8a9193cec9e7cb4cc75c460817fc9083d93e0556880e9359487db2f006",
+    "game/noise.bin": "50ce4257583304a09f9fb56b5aca78fd23a974b9fee82d9c1d590a5f13c7cc73"
+  },
+  "codec-lzma.7z": {
+    "game/tool.exe": "fa905c9476dfb56ca2c0a6338df0405e15ea82d835493f2690332c3d4ef33de8",
+    "game/text.txt": "f3a02e8a9193cec9e7cb4cc75c460817fc9083d93e0556880e9359487db2f006",
+    "game/noise.bin": "50ce4257583304a09f9fb56b5aca78fd23a974b9fee82d9c1d590a5f13c7cc73"
+  },
+  "codec-bcj.7z": {
+    "game/tool.exe": "fa905c9476dfb56ca2c0a6338df0405e15ea82d835493f2690332c3d4ef33de8",
+    "game/text.txt": "f3a02e8a9193cec9e7cb4cc75c460817fc9083d93e0556880e9359487db2f006",
+    "game/noise.bin": "50ce4257583304a09f9fb56b5aca78fd23a974b9fee82d9c1d590a5f13c7cc73"
+  },
+  "codec-bzip2.7z": {
+    "game/tool.exe": "fa905c9476dfb56ca2c0a6338df0405e15ea82d835493f2690332c3d4ef33de8",
+    "game/text.txt": "f3a02e8a9193cec9e7cb4cc75c460817fc9083d93e0556880e9359487db2f006",
+    "game/noise.bin": "50ce4257583304a09f9fb56b5aca78fd23a974b9fee82d9c1d590a5f13c7cc73"
+  },
+  "empty-only.7z": {
+    "empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "solid-lzma2.7z": {
+    "empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "a.txt": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "dir/b.bin": "88c60095e52af747cef6a7b8fa5b98241dd09a001c61bdef9ab2ebd2935be23c",
+    "dir/nested/c.txt": "a3a5e715f0cc574a73c3f9bebb6bc24f32ffd5b67b387244c2c909da779a1478"
+  },
+  "one-block-per-file.7z": {
+    "empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "link": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "a.txt": "e6a7940722f3396325044799af2117085606ff3c956aa9567a66c40ffa7dada9",
+    "dir/b.bin": "88c60095e52af747cef6a7b8fa5b98241dd09a001c61bdef9ab2ebd2935be23c",
+    "dir/nested/c.txt": "a3a5e715f0cc574a73c3f9bebb6bc24f32ffd5b67b387244c2c909da779a1478"
+  }
+}
