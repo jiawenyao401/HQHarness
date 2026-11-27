@@ -1,0 +1,38 @@
+[
+  {
+    "file": "payment-fill.js",
+    "before": "f90f75faf90650f0adf22002f9154535aeafd8f62954bbd491b423b3ef2e856b",
+    "after": "2f139a4593e8bea91ef1c81c91b6be1d835ede7bf7b7f01691b4d58643124aeb",
+    "patch": "Index: payment-fill.js\n===================================================================\n--- payment-fill.js\n+++ payment-fill.js\n@@ -1,3 +1,3 @@\n-import { splitPaymentsSchema, validSplitPayments } from './payment-split.js';\n+import { requirePaymentOwner, splitPaymentsSchema, validSplitPayments } from './payment-split.js';\n import { Ajv } from 'ajv';\n import { CliError } from '../../runtime/errors.js';\n@@ -84,4 +84,5 @@\n             if (input.payments) {\n                 const payments = input.payments;\n+                requirePaymentOwner(payments, traveler.name);\n                 const plan = (current, after) => {\n                     const inspection = inspectExpenseSplit(current, payments, after);\n"
+  },
+  {
+    "file": "payment-fill.js",
+    "before": "646d0514e0d8f317ed7292175125b631550180f14e05a071c41b87e84e2ab285",
+    "after": "aeea1982f6ef646f1d25c53d4cdb7a4feeea830a6f6f0c075676408bc1930461",
+    "patch": "Index: payment-fill.js\n===================================================================\n--- payment-fill.js\n+++ payment-fill.js\n@@ -3,5 +3,5 @@\n import { createConfiguredCredentialStore } from '../../runtime/credentials.js';\n const paymentPreferences = createPaymentPreferences(createConfiguredCredentialStore);\n-import { splitPaymentsSchema, validSplitPayments } from './payment-split.js';\n+import { requirePaymentOwner, splitPaymentsSchema, validSplitPayments } from './payment-split.js';\n import { Ajv } from 'ajv';\n import { CliError } from '../../runtime/errors.js';\n@@ -91,4 +91,5 @@\n             if (input.payments) {\n                 const payments = input.payments;\n+                requirePaymentOwner(payments, traveler.name);\n                 const plan = (current, after) => {\n                     const inspection = inspectExpenseSplit(current, payments, after);\n"
+  },
+  {
+    "file": "payment-split.js",
+    "before": "cff2dcaf3775b40db724f69348da9fa175191a7cde4ec876746dc8a9ac5a42c0",
+    "after": "377ab7f99bf607f5f97bab44a575999ee0f94a5cb3a0182d178bdf5e72767e45",
+    "patch": "Index: payment-split.js\n===================================================================\n--- payment-split.js\n+++ payment-split.js\n@@ -1,2 +1,3 @@\n+import { OaPersonResolver } from '../../providers/oa/person.js';\n import { CliError } from '../../runtime/errors.js';\n const names = ['payee', 'bank', 'account'];\n@@ -66,3 +67,11 @@\n     });\n }\n+export function requirePaymentOwner(payments, name) {\n+    if (payments.some(row => row.payee !== name))\n+        throw new CliError('OA_EXPENSE_PAYMENT_PAYEE_MISMATCH', 'Every confirmed payment account must name the one reimbursement employee on this draft.', { exitCode: 6 });\n+}\n+export async function verifyPaymentOwner(client, travelerId, payments) {\n+    const person = await new OaPersonResolver({ request: (request, options) => client.request(request, { ...options, rejectUnsafeIntegers: true }) }).resolve({ id: travelerId }, { signal: client.budget.signal });\n+    requirePaymentOwner(payments, person.name);\n+}\n //# sourceMappingURL=payment-split.js.map\n\\ No newline at end of file\n"
+  },
+  {
+    "file": "home-fill.js",
+    "before": "a5b669ba2520b31de038ffde6da09b9284f195cfa4f8a4e3defd775d85a05ec0",
+    "after": "3865a32179d14e881438155b3f23406d854f524488291375615ca6cf5b6024e9",
+    "patch": "Index: home-fill.js\n===================================================================\n--- home-fill.js\n+++ home-fill.js\n@@ -1,2 +1,3 @@\n+import { requirePaymentOwner } from './payment-split.js';\n import { CliError } from '../../runtime/errors.js';\n import { executionSummarySchema, hashWriteInput } from '../../runtime/write-execution.js';\n@@ -45,10 +46,12 @@\n             const travelerId = homeReimbursee(snapshot);\n             let payment = input.payment;\n-            if (payment || input.sourceRequestId || input.paymentFromHistory) {\n+            if (payment || input.payments || input.sourceRequestId || input.paymentFromHistory) {\n                 const traveler = await new OaPersonResolver({ request: (req, opts) => client.request(req, { ...opts, rejectUnsafeIntegers: true }) })\n                     .resolve({ id: travelerId }, { signal: client.budget.signal });\n                 if (input.sourceRequestId || input.paymentFromHistory)\n                     payment = await resolveExpensePaymentSource(client, operator, { targetRequestId: input.targetRequestId, ...(input.sourceRequestId ? { sourceRequestId: input.sourceRequestId } : {}), travelerId, travelerName: traveler.name }, { target, mapping: { traveler: fields.reimbursee, payee: fields.payee, bank: fields.bank, account: fields.account } });\n-                if (payment?.payee !== traveler.name)\n+                if (input.payments)\n+                    requirePaymentOwner(input.payments, traveler.name);\n+                if (payment && payment.payee !== traveler.name)\n                     throw new CliError('OA_HOME_FILL_PAYEE_MISMATCH', 'The account payee does not match the exact OA reimbursee on this draft.', { exitCode: 6 });\n             }\n"
+  },
+  {
+    "file": "expense-complete.js",
+    "before": "052a3ea39d925f44be8c97f7b2d43d2280c44c2f1e1d864ae712c94b1c440766",
+    "after": "91c06e9d0576b048b016beb664ba091bb382f025733fbb3779fedbf599eea817",
+    "patch": "Index: expense-complete.js\n===================================================================\n--- expense-complete.js\n+++ expense-complete.js\n@@ -1,2 +1,4 @@\n+import { verifyPaymentOwner } from './payment-split.js';\n+import { readExpensePaymentSubject } from './payment-fill-form.js';\n import { assertOaWorkflowWriteTarget, saveOaWorkflowForm, saveOaWorkflowFormPath as savePath } from '../../providers/oa/workflow.js';\n import { CliError } from '../../runtime/errors.js';\n@@ -116,4 +118,7 @@\n     const fields = await new OaFormReader({ request: client.request, operator, budget: client.budget }).fields({ formId: expenseFormId });\n     const metadata = validateExpenseCompleteMetadata(fields, form), current = await snapshot(client, operator, input, !after);\n+    if (readExpensePaymentSubject(current) !== input.travelerId)\n+        conflict();\n+    await verifyPaymentOwner(client, input.travelerId, input.payments);\n     assertAttachments(current, input);\n     if (after)\n"
+  },
+  {
+    "file": "expense-complete.js",
+    "before": "dd812e882223a91f718345fae31e6d217e767b0690e57eb447ecf5ef584db30c",
+    "after": "07e9eee2681d4b6ca5d8814c3d6347a165568b2ec37679d888eecb2543a2d027",
+    "patch": "Index: expense-complete.js\n===================================================================\n--- expense-complete.js\n+++ expense-complete.js\n@@ -1,2 +1,4 @@\n+import { verifyPaymentOwner } from './payment-split.js';\n+import { readExpensePaymentSubject } from './payment-fill-form.js';\n // hqharness-invoice-original-v1\n import { assertOaWorkflowWriteTarget, saveOaWorkflowForm, saveOaWorkflowFormPath as savePath } from '../../providers/oa/workflow.js';\n@@ -118,4 +120,6 @@\n     const fields = await new OaFormReader({ request: client.request, operator, budget: client.budget }).fields({ formId: expenseFormId });\n     const metadata = validateExpenseCompleteMetadata(fields, form), current = await snapshot(client, operator, input, !after);\n+    if (readExpensePaymentSubject(current) !== input.travelerId) conflict();\n+    await verifyPaymentOwner(client, input.travelerId, input.payments);\n     assertAttachments(current, input);\n     if (after)\n"
+  }
+]

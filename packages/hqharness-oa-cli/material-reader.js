@@ -81,12 +81,12 @@ async function readPdfMaterial(ctx, exec, path, input) {
   const first = input.page ?? 1
   const count = input.count ?? 1
   if (!Number.isInteger(first) || first < 1 || !Number.isInteger(count) || count < 1 || count > 3) throw deny('Read 1-3 PDF pages starting at a positive page number.')
-  const { runOfflineFile } = await import('./offline-files.js')
+  const { runOfflineFile, pageNeedsVisualRead } = await import('./offline-files.js')
   const parsed = await runOfflineFile(ctx, exec, { action: 'read', path })
   if (!parsed.ok || parsed.recognition === 'oa-ocr') return parsed
   if (first > parsed.pages.length) throw deny('Requested PDF page does not exist.')
   const pageCount = parsed.pages.length
-  const pages = parsed.pages.slice(first - 1, first - 1 + count).map(page => ({ ...page, needsVisualRead: page.status === 'needs_ocr' }))
+  const pages = parsed.pages.slice(first - 1, first - 1 + count).map(page => (pageNeedsVisualRead(page) ? { ...page, text: '', needsVisualRead: true } : { ...page, needsVisualRead: false }))
   const scanPages = pages.filter(page => page.needsVisualRead).map(page => page.page)
   const result = { ok: true, path, format: 'pdf', skill: parsed.skill, input_sha256: parsed.input_sha256, sha256: parsed.input_sha256,
     status: parsed.status, parserRevision: parsed.parserRevision, elapsedMs: parsed.elapsedMs, cacheHit: parsed.cacheHit,

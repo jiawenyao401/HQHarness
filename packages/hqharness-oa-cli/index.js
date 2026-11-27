@@ -1,3 +1,4 @@
+import { attachmentUploadCatalog, splitAttachmentInput, prepareAttachment, uploadIntoForm, attachmentShellGuard, attachmentPrompt } from './form-attachments.js'
 import { invoiceLocation } from './invoice-location.js'
 import { createTravelInvoiceFinish } from './travel-invoice-finish.js'
 import { open, readFile, stat } from 'node:fs/promises'
@@ -9,7 +10,11 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import * as skillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { markTrustedOaDefinition, OA_ROUTING_TOOL_NAME } from 'hqharness-automation/oa-routing'
+import { registerImageOcr } from './bailian-image-ocr.js'
 import { scopeMaterials } from './materials.js'
+import { reviewHomeRailFare, homeRailOperation } from './home-rail-fare.js'
+import { reviewTravelTime, travelTimeOperation } from './travel-time.js'
+import { reviewTravelFare, travelPolicyOperation } from './travel-policy.js'
 import { checkTravel, travelCheckOperation } from './travel-check.js'
 import { materialOperations, readMaterial, renderMaterialResult } from './material-reader.js'
 import { draftFillOperation } from './draft-fill-schema.js'
@@ -38,14 +43,15 @@ const OA = new Set([
   'oa.invoice.inspect', 'oa.invoice.match', 'oa.invoice.query', 'oa.invoice.recognize', 'oa.invoice.upload',
   'oa.workflow.todo', 'oa.workflow.todo.count', 'oa.workflow.detail', 'oa.workflow.request.get',
   'oa.workflow.draft.list', 'oa.workflow.draft.inspect', 'oa.workflow.request.list.mine',
-  'oa.workflow.form.info', 'oa.workflow.search', 'oa.workflow.fields', 'oa.workflow.submit',
+  'oa.workflow.form.info', 'oa.workflow.form.context', 'oa.workflow.form.resolve',
+  'oa.workflow.form.options', 'oa.workflow.form.candidates', 'oa.workflow.search', 'oa.workflow.fields', 'oa.workflow.submit',
   'oa.workflow.travel.application.draft', 'oa.workflow.plan', 'oa.workflow.draft.create', 'oa.workflow.form.fill',
   'oa.expense.draft', 'oa.expense.home.draft', 'oa.expense.home.fill', 'oa.expense.itinerary.fill', 'oa.expense.inspect', 'oa.expense.amend',
   invoiceLocation.id, 'oa.expense.invoice.preflight', 'oa.expense.invoice.save', 'oa.expense.invoice.link', 'oa.expense.invoice.verify',
   'oa.expense.payment.fill', 'oa.expense.complete', 'oa.expense.draft.fill'
 ])
 const MUTATING = new Set(['remote-write', 'local-file-write', 'auth-session-write'])
-const desktopOperations = [travelCheckOperation, ...materialOperations]
+const desktopOperations = [travelCheckOperation, travelPolicyOperation, travelTimeOperation, homeRailOperation, ...materialOperations]
 const META = new Set(['commands.list', 'schema', 'skill.reference', ...desktopOperations.map(operation => operation.id)])
 const PROFILE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/u
 const SKILL_NAME = /^(?:huaqing-shared|oa-[a-z0-9-]+)$/u
@@ -101,8 +107,7 @@ function operationCatalog(source) {
       || !record(operation.inputSchema) || !record(operation.outputSchema) || index.has(id)) {
       throw new Error(`hqharness-oa-cli: invalid command catalog entry ${id}`)
     }
-    index.set(id, id === 'oa.file.upload' ? { ...operation, description:
-      'Upload one ordinary PDF, OFD or Word supporting attachment. Invoice admission and form linkage use the dedicated invoice route.' } : operation)
+    index.set(id, id === 'oa.file.upload' ? attachmentUploadCatalog(operation) : operation)
   }
   index.set(draftFillOperation.id, draftFillOperation)
   index.set(invoiceLocation.id, invoiceLocation)
@@ -206,7 +211,7 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
       invoiceOriginals: { type: 'array', items: { type: 'object', additionalProperties: false,
         properties: { number: { type: 'string', required: true }, path: { type: 'string', required: true }, sha256: { type: 'string', required: true } } },
         description: 'Ordinary travel draft fill (perSegment, invoiceFacts or perInvoice) only. Optional: verified original path, exact ticket number and SHA-256 only when the parser cannot match it automatically. The tool prefers this turn’s parser evidence. Uploads before the save; stops at the first failure and still saves the draft.' },
-      paymentFile: { type: 'string', description: 'Payment fill only: an authorized private JSON file with payee, bank and account strings. The host reads it without putting those values in the tool result.' },
+      paymentFile: { type: 'string', description: 'Travel or home payment fill: an authorized private JSON account or a payments array of payee, bank, account and amount strings. The host reads it without putting those values in the tool result.' },
       keyScope: { type: 'string', enum: ['session', 'original'], description: 'New writes use session-scoped keys automatically. Only recovery may use original to look up a user-provided legacy key; prefer the original executionId.' },
       execution: { type: 'object', additionalProperties: false, properties: {
         confirm: { type: 'boolean', const: true },
@@ -232,6 +237,9 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
       if (timeoutMs < 1 || timeoutMs > MAX_CLI_TIMEOUT) throw denied('Use a timeout from 1 to 300000 milliseconds.')
       if (META.has(operation)) {
         if (materialOperations.some(entry => entry.id === operation)) return readMaterial(ctx, { ...exec, signal }, operation, args.input)
+        if (operation === 'travel.home.rail.review') return reviewHomeRailFare(args.input)
+        if (operation === 'travel.time.review') return reviewTravelTime(args.input)
+        if (operation === 'travel.fare.review') return reviewTravelFare(args.input)
         if (operation === 'travel.check') return checkTravel(args.input)
         if (operation === 'commands.list') return { operations: Array.from([...catalog.values(), ...desktopOperations], ({ id, description, effects }) => ({ id, description, effects })) }
         if (operation === 'schema') return desktopOperations.find(entry => entry.id === args.input.operation) ?? resolveOperation(catalog, args.input.operation)
@@ -243,6 +251,9 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         || (operation === 'system.doctor' && args.input.live === true))
       const common = { cliPath, profile, timeoutMs, signal, env: childEnvironment() }
       let input = AUTH.has(operation) ? { ...args.input, provider: 'oa' } : args.input
+      const attachmentSpec = operation === 'oa.file.upload' ? splitAttachmentInput(input) : null
+      if (attachmentSpec) input = attachmentSpec.uploadInput
+      let preparedAttachment
       // Accept the legacy misplaced list at the tool boundary, never send host
       // upload metadata through the CLI business schema.
       const ordinaryFill = operation === 'oa.expense.draft.fill' && ['perInvoice', 'perSegment', 'invoiceFacts'].includes(input.rowMode)
@@ -266,6 +277,9 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
       const activeTask = session && travelTasks.get(session)
       const reimbursementTask = intent.travel || (activeTask && activeTask.turn === turn)
       const homeTask = intent.kind === 'home' || (activeTask?.turn === turn && activeTask?.kind === 'home')
+      const xionganPlace = reimbursementTask && !homeTask && operation === 'oa.city.search' && typeof input.query === 'string' &&
+        /^(?:中国)?(?:河北省?)?(?:保定市?)?(?:雄安新区)?(?:容城县?|雄县|安新县?|雄安新区)$/u.test(input.query?.trim()) ? input.query.trim() : undefined
+      if (xionganPlace) input = { ...input, query: '保定市' }
       const lifecycleBlock = travelInvoiceFinish.block(session, turn, profile, expenseOperation, input)
       if (lifecycleBlock) return lifecycleBlock
       if (turn != null && reimbursementTask && ['oa.invoice.upload', 'oa.invoice.recognize'].includes(expenseOperation)) {
@@ -283,20 +297,25 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
       }
       let privatePayment = false
       if (args.paymentFile !== undefined) {
-        if (operation !== 'oa.expense.payment.fill' || input.payment || input.sourceRequestId) throw denied('Provide one account source for payment fill.')
+        if (!['oa.expense.payment.fill','oa.expense.home.fill'].includes(operation) || input.payment || input.payments || input.sourceRequestId || input.paymentFromHistory) throw denied('Provide one account source for payment fill.')
         const { path } = await scopeMaterials(ctx, exec, { path: args.paymentFile }, false)
         const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
         try {
           const info = await handle.stat()
-          if (!info.isFile() || info.size > 4096) throw denied('Use a private payment JSON file of at most 4 KiB.')
+          if (!info.isFile() || info.size > 32768) throw denied('Use a private payment JSON file of at most 32 KiB.')
           const buffer = Buffer.alloc(info.size)
           const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
           let payment
           try { payment = JSON.parse(buffer.toString('utf8', 0, bytesRead)) } catch { throw denied('The private payment file is not valid JSON.') }
-          if (!payment || !['payee', 'bank', 'account'].every(key => typeof payment[key] === 'string' && payment[key].length <= 100)) {
-            throw denied('The private payment file needs payee, bank and account strings.')
+          if (Array.isArray(payment?.payments)) {
+            if (Object.keys(payment).length !== 1) throw denied('Use one private payment source.')
+            input = { ...input, payments: payment.payments }
+          } else {
+            if (!payment || !['payee', 'bank', 'account'].every(key => typeof payment[key] === 'string' && payment[key].length <= 100)) {
+              throw denied('The private payment file needs an account or a payments list.')
+            }
+            input = { ...input, payment: { payee: payment.payee, bank: payment.bank, account: payment.account } }
           }
-          input = { ...input, payment: { payee: payment.payee, bank: payment.bank, account: payment.account } }
           const attachments = ctx.get('attachments')
           privatePayment = Boolean(humanMessage(session)?.content.some(part => part.type === 'file' &&
             part.attachment && attachments?.fileHostPath?.(part.attachment) === args.paymentFile))
@@ -345,10 +364,18 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         if (!OA.has(command.id) || !command.effects.includes('remote-write')) throw denied('The execution does not belong to a supported OA write.')
         if (['oa.expense.home.draft', 'oa.workflow.draft.create', 'oa.workflow.form.fill'].includes(command.id) && args.workflowId !== undefined) input = { ...input, workflowId: args.workflowId }
       }
+      if (reimbursementTask && [expenseOperation, command.id].includes('oa.workflow.submit') && operation !== 'operations.reconcile') {
+        throw denied('当前报销流程止于待提交草稿。')
+      }
       const dryRun = OA.has(operation) && command.effects.includes('remote-write') && execution?.dryRun === true
       const approval = needsApproval(command) && operation !== 'operations.reconcile' && !dryRun
       const localWrite = command.effects.includes('local-file-write')
       input = await scopeMaterials(ctx, exec, input, localWrite)
+      if (attachmentSpec && !dryRun && !preparedAttachment) {
+        preparedAttachment = await prepareAttachment({ input, target: attachmentSpec.attachmentTarget, storageOnly: attachmentSpec.storageOnly, humanText: text,
+          run: (op, fields) => runOperation({ ...common, operation: op, input: fields }) })
+        if (preparedAttachment.response) return preparedAttachment.response
+      }
       if (['oa.expense.home.draft', 'oa.expense.draft'].includes(operation) && Array.isArray(input.materials)) {
         const evidence = resolveParsedInvoiceOriginals(exec, parsedTicketNumbers(exec).map(number => ({ number })))
         const sources = new Set([...evidence.verified, ...evidence.uploadOnly].map(file => file.path))
@@ -364,7 +391,7 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         // The CLI validates write confirmation and idempotency. A model-supplied
         // flag never grants desktop approval for a real operation.
         if (command.effects.includes('remote-write') && execution?.confirm !== true) throw denied('Use execution.confirm after confirming this OA write with the user.', 'HUAQING_OA_CONFIRMATION_REQUIRED')
-        await ask(ctx, exec, profile, command, input, signal, args.workflowId)
+        await ask(ctx, exec, profile, command, preparedAttachment?.target ? { ...input, requestId: preparedAttachment.target.requestId } : input, signal, args.workflowId)
         input = await scopeMaterials(ctx, exec, input, localWrite)
       }
       if (turn != null && reimbursementTask && !dryRun && OA.has(operation) && !OFFLINE.has(operation) &&
@@ -497,10 +524,24 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         }
       }
       signal.throwIfAborted()
-      const executionResult = await runOperation({ ...common, operation, input, execution })
+      let executionResult = attachmentSpec && !dryRun
+        ? await uploadIntoForm({ input, prepared: preparedAttachment, uploadExecutionId: attachmentSpec.uploadExecutionId, key: execution.idempotencyKey,
+          run: (op, fields, mode) => runOperation({ ...common, operation: op, input: fields, ...(mode ? { execution: mode } : {}) }) })
+        : await runOperation({ ...common, operation, input, execution })
+      if (executionResult.formAttachment?.attached) {
+        const link = await withWorkflowLink({ issue: null, envelope: { ok: true, data: { requestId: executionResult.formAttachment.requestId } } },
+          { operation: 'oa.workflow.form.context', profile, readProfile: () => runOperation({ ...common, operation: 'profile.show', input: { name: profile } }) })
+        if (link.workflowLink) executionResult = { workflowLink: link.workflowLink, ...executionResult }
+      }
       if (session && AUTH.has(operation) && operation !== 'auth.status') loginChecks.delete(session)
       let invoiceAssociation
       const saved = executionResult?.envelope?.data
+      if (xionganPlace && saved?.items?.length === 1) return { ...executionResult, originalPlace: xionganPlace,
+        note: '普通差旅使用 OA 市级目录中的保定市，行程说明保留原始县名或雄安新区。' }
+      if (operation === 'auth.status' && saved?.remoteVerified === false) {
+        return { ...executionResult, identityStatus: 'remote-unverified',
+          guidance: '远端 OA 身份尚未核验。仅可报告本地配置或会话状态；以针对该操作者的实时身份核验结果判断能否办理。' }
+      }
       if (operation === 'oa.expense.inspect' && !dryRun && hasOriginals && saved?.canEdit === true &&
           saved.targetRequestId === input.targetRequestId && saved.referencedInvoiceIds?.length === 0 &&
           requestsUploadToDraft(session, input.targetRequestId)) {
@@ -574,17 +615,17 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
 
 export async function apply(ctx, config) {
   await registerOfflineFiles(ctx)
+  await registerImageOcr(ctx)
   ctx.tools.guard?.(({ name, agent, arguments: arguments_ }) => {
     const session = agent?.session
+    const attachmentRoute = attachmentShellGuard(name, arguments_, humanText(session))
+    if (attachmentRoute) return attachmentRoute
     const parsingDenial = offlineParsingGuard(agent, name, arguments_)
     if (parsingDenial) return parsingDenial
     if (['bash', 'shell', 'run_command'].includes(name) && travelInvoiceFinish.blocksShell(session, humanTurn(session))) {
       return 'HUAQING_OA_TRAVEL_FINISH: 不要使用 Shell 等锁或检查发票。返回已保存的草稿链接和待关联发票。'
     }
-    if (name !== 'ask_user_question' && name !== 'request_user_input') return undefined
-    if (travelIntent(humanText(session)).travel || (session && travelTasks.has(session) && travelTasks.get(session)?.turn === humanTurn(session))) {
-      return 'HUAQING_TRAVEL_DEFER_QUESTIONS: Save and independently read back the draft with available facts, then list missing material once in the final response.'
-    }
+
   })
   const root = config?.resources
   if (typeof root !== 'string' || !isAbsolute(root)) throw new Error('hqharness-oa-cli: absolute installation resources are required')
@@ -623,6 +664,7 @@ export async function apply(ctx, config) {
   const definition = oaTool(ctx, { catalog, runOperation, cliPath, skillRoot })
   ctx.tools.register(definition)
   ctx.effect(() => markTrustedOaDefinition(definition), 'hqharness-oa-cli.trusted-definition')
+  ctx.systemPrompt.section({ name: 'huaqing:oa-visible-attachments', order: 121, text: attachmentPrompt })
   ctx.systemPrompt.section({
     name: 'huaqing:oa-dynamic-workflow',
     order: 119,
@@ -631,7 +673,7 @@ export async function apply(ctx, config) {
   ctx.systemPrompt.section({
     name: 'huaqing:oa-draft-save',
     order: 120,
-    text: 'The desktop now provides oa.expense.draft.fill. For verified invoices without reliable travel segments, use rowMode invoiceFacts and only targetRequestId, expectedRevision, travelerId, expectedTotal and invoices (number/date/buyer/totalAmount/claimedAmount/description). This saves invoice rows and handles original admission without guessing the itinerary. For ordinary travel draft requests, use the row mode defined by the loaded travel skill to save verified travel/expense, payment and invoice text fields with this operation after the base draft and latest inspect when the discovered schema requirements are met. Otherwise use supported narrower operations for independently writable fields and report the rest at the end. It computes exact amounts and checks preserved fields, needs no invoice infoId and no browser login. The tool routes invoice originals to official OA OCR. Use its returned facts to fill invoice rows. Only provide top-level invoiceOriginals for verified originals that cannot be matched from parser evidence; do not guess. Use perSegment with explicit ticket-to-segment mappings for verified transport itineraries. The tool attempts original upload before saving, once per unique file, stops the batch on the first failure, and still saves known fields. Do not call invoice upload separately or retry. When departure or arrival time is absent, omit it and still save verified itinerary, expenses and per-invoice facts. When the payee account is absent, omit payments and still save all other facts. After the save, use oa.expense.payment.fill without an account to reuse a previously verified account for the exact person. Use an explicit payment and rememberPayment true only for account details supplied by the human in this turn. The host keeps verified accounts in the installation credential store and returns only status. Never repeat account details in the final reply. The host verifies official OA invoices and links confirmed entities in their original rows without submitting approval. Only invoiceAssociation.readback=live confirms linkedNumbers. After per-invoice text is saved, report invoiceUploads (receipts are not invoice links), the draft link and pending invoice list. Do not call separate invoice tools: the host handles verification and original-row linking, and never appends duplicate invoice rows or waits for locks. On an invoice resource conflict the tool performs at most one read-only check; never wait for the lock, run a follow-up check, or retry through another operation. Do not ask the user to log into a browser just to fill supported draft fields. Ready-to-submit/verified invoice status remains separate from fully populated draft text. After independently reading back a saved or submitted workflow, paste workflowLink.markdown verbatim from the successful tool result. Its URL must exactly equal workflowLink.url, including the original port, path and query; never reconstruct or edit it. Include one link per request and its accurate status; never just the ID. If missing, read oa.workflow.detail for the same ID and profile, never replay a write to obtain a link.'
+    text: 'The desktop now provides oa.expense.draft.fill. For verified invoices without reliable travel segments, use rowMode invoiceFacts and only targetRequestId, expectedRevision, travelerId, expectedTotal and invoices (number/date/buyer/totalAmount/claimedAmount/description). This saves invoice rows and handles original admission without guessing the itinerary. For ordinary travel draft requests, use the row mode defined by the loaded travel skill to save verified travel/expense, payment and invoice text fields with this operation after the base draft and latest inspect when the discovered schema requirements are met. Otherwise use supported narrower operations for independently writable fields and report the rest at the end. It computes exact amounts and checks preserved fields, needs no invoice infoId and no browser login. The tool routes invoice originals to official OA OCR. Use its returned facts to fill invoice rows. Only provide top-level invoiceOriginals for verified originals that cannot be matched from parser evidence; do not guess. Use perSegment with explicit ticket-to-segment mappings for verified transport itineraries. The tool attempts original upload before saving, once per unique file, stops the batch on the first failure, and still saves known fields. Do not call invoice upload separately or retry. For ordinary E10 travel with an established itinerary, use local today for an entirely missing travel date and noon for missing hours. For a known departure and missing arrival, estimate only with supported duration or distance and speed. Mark provisional values and never use them to determine subsidy. Leave contradictory times pending. When the payee account is absent, omit payments and still save all other facts. For confirmed split payments use payments with all payees and amounts in a single call to oa.expense.payment.fill (ordinary) or oa.expense.home.fill (home). Use paymentFile for a private JSON object with a payments list. After the save, use oa.expense.payment.fill without an account to reuse a previously verified account for the exact person. Use an explicit payment and rememberPayment true only for account details supplied by the human in this turn. The host keeps verified accounts in the installation credential store and returns only status. Never repeat account details in the final reply. The host verifies official OA invoices and links confirmed entities in their original rows without submitting approval. Only invoiceAssociation.readback=live confirms linkedNumbers. After per-invoice text is saved, report invoiceUploads (receipts are not invoice links), the draft link and pending invoice list. Do not call separate invoice tools: the host handles verification and original-row linking, and never appends duplicate invoice rows or waits for locks. On an invoice resource conflict the tool performs at most one read-only check; never wait for the lock, run a follow-up check, or retry through another operation. Do not ask the user to log into a browser just to fill supported draft fields. Ready-to-submit/verified invoice status remains separate from fully populated draft text. After independently reading back a saved or submitted workflow, paste workflowLink.markdown verbatim from the successful tool result. Its URL must exactly equal workflowLink.url, including the original port, path and query; never reconstruct or edit it. Include one link per request and its accurate status; never just the ID. If missing, read oa.workflow.detail for the same ID and profile, never replay a write to obtain a link.'
   })
   ctx.systemPrompt.section({
     name: 'huaqing:oa-materials',
@@ -641,6 +683,6 @@ export async function apply(ctx, config) {
   ctx.systemPrompt.section({
     name: 'huaqing:oa',
     order: 119,
-    text: 'For both reimbursement workflows, provided invoice originals must go through official OA upload once, including native OFD. Summary PDFs are supporting material only. For a home reimbursement use oa.expense.home.draft or oa.expense.home.fill, never ordinary draft.fill. For an existing home draft use oa.expense.invoice.save for the originals; keep invoiceUploads receipts, verify and link admitted infoIds using expenseType home-travel. OA travel reimbursement has a built-in complete-draft workflow. Explicit travel reimbursement intent or reimbursement intent with verified travel materials (such as 处理这些差旅发票) invokes it automatically: load oa-travel-reimbursement first, without asking the user to name a Skill or say 填全. By default cover basic identity/organization, all verified itinerary and expense facts using the loaded skill’s row layout, subsidies with evidence, the verified payment account, every invoice detail row and attachments. An incomplete draft is an intermediate result. Independently save known fields even when an invoice entity is blocked; preserve its original uncertain execution and never replay it. Readonly buyer columns require buyer and invoice number in that row description, explicitly pending linkage. Before expense writes validate exact amounts and hotel night allocations with travel.check; after saving independently read back each applicable field and compare to the valid ledger. Do not wait for another user prompt to fill the remaining known fields. During ordinary travel or round-trip-to-residence draft handling, do not interrupt with questions or input prompts. Reuse confirmed facts, leave unknown facts pending, and save and read back everything independently supported. List all missing facts together in the final response with the saved draft link. If required facts block creation, complete the available checks and report the blocker and missing facts together without claiming a draft exists. This feedback timing takes precedence over CLI Skill instructions to ask the user first. Respect requests limited to checks or a narrower scope. Default to saving a draft; approval submission requires explicit authorization. Use oa-workflow-travel-expense-reimbursement for travel CLI contracts and oa-workflow-commuting-expense-reimbursement for home-travel tasks. Use the built-in huaqing_oa tool for installed CLI operations, schema discovery and Skill references. In PTC mode use one strict JSON call, for example return await tools.huaqing_oa({"operation":"skill.reference","input":{"name":"oa-travel-reimbursement","file":"SKILL.md"}});. For configuration use system.doctor with empty input and profile.list. Keep one explicit OA profile throughout a task and recovery. Use exact material paths in this workspace or files uploaded to this conversation. Follow existing approval, routing, file-access and recovery rules.'
+    text: 'For home rail fares use travel.home.rail.review with the actual ticket and all other ticket endpoints, then carry its split of face/claimed amounts and pending notes to home.fill. For other transport use travel.fare.review. Every payment row must use the OA reimbursee name. For both reimbursement workflows, provided invoice originals must go through official OA upload once, including native OFD. Summary PDFs are supporting material only. For a home reimbursement use oa.expense.home.draft or oa.expense.home.fill, never ordinary draft.fill. For an existing home draft use oa.expense.invoice.save for the originals; keep invoiceUploads receipts, verify and link admitted infoIds using expenseType home-travel. OA travel reimbursement has a built-in complete-draft workflow. Explicit travel reimbursement intent or reimbursement intent with verified travel materials (such as 处理这些差旅发票) invokes it automatically: load oa-travel-reimbursement first, without asking the user to name a Skill or say 填全. By default cover basic identity/organization, all verified itinerary and expense facts using the loaded skill’s row layout, subsidies with evidence, the verified payment account, every invoice detail row and attachments. An incomplete draft is an intermediate result. Independently save known fields even when an invoice entity is blocked; preserve its original uncertain execution and never replay it. Readonly buyer columns require buyer and invoice number in that row description, explicitly pending linkage. Before expense writes validate exact amounts and hotel night allocations with travel.check; after saving independently read back each applicable field and compare to the valid ledger. Do not wait for another user prompt to fill the remaining known fields. Ask one consolidated question for missing or conflicting facts after intake. Require a matching approved application before ordinary draft creation. Use only the verified OA operator for reimbursement. Home drafts require the confirmed round trip and a fixed residence. Respect requests limited to checks or a narrower scope. Default to saving a draft; approval submission requires explicit authorization. Use oa-workflow-travel-expense-reimbursement for travel CLI contracts and oa-workflow-commuting-expense-reimbursement for home-travel tasks. Use the built-in huaqing_oa tool for installed CLI operations, schema discovery and Skill references. In PTC mode use one strict JSON call, for example return await tools.huaqing_oa({"operation":"skill.reference","input":{"name":"oa-travel-reimbursement","file":"SKILL.md"}});. For configuration use system.doctor with empty input and profile.list. Keep one explicit OA profile throughout a task and recovery. Use exact material paths in this workspace or files uploaded to this conversation. Follow existing approval, routing, file-access and recovery rules.'
   })
 }

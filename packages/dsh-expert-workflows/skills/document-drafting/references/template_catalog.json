@@ -1,0 +1,68 @@
+{
+  "trigger_type": "点击启动",
+  "placeholder_rule": "占位符结构和出现顺序只从真实 DOCX 模板读取；本文件仅保存字段解释与处理配置。",
+  "format_config": [
+    "字体规范：正文宋体小四；一级标题二号加粗；二级标题四号加粗",
+    "表格规范：表格内文字五号，内容居中，完整黑色边框，单元格内边距统一",
+    "行距段落：全文统一1.5倍行距，所有标题段前段后0.5行",
+    "模板中的双层大括号占位符由生成脚本替换，目录不得另行定义模板正文"
+  ],
+  "normalization": {
+    "amount_unit": "万元",
+    "amount_decimals": 2,
+    "percentage_decimals": 2,
+    "date_separator": "-"
+  },
+  "validation": {
+    "amount_absolute_tolerance": 1,
+    "amount_relative_tolerance": 0.005,
+    "percentage_point_tolerance": 0.5
+  },
+  "templates": {
+    "project": {
+      "template_id": "project_filing_template",
+      "template_name": "项目立项材料征集模板",
+      "asset": "templates/project-template.docx",
+      "output_filename_pattern": "{company_name}项目立项材料征集.docx",
+      "company_token": "{{***公司}}",
+      "period_defaults": {
+        "financial": "latest_completed_years",
+        "customers": "latest_completed_years"
+      },
+      "field_definitions": [
+        {"match": "{{***公司}}", "location": "文档标题", "description": "企业工商全称或经用户确认的项目公司名称", "value_kind": "text"},
+        {"match": "{{企业完整发展简介}}", "location": "文档开头-公司简介", "description": "企业发展、定位和核心能力简介", "value_kind": "text"},
+        {"match": "{{本轮融资落地整体规划方案}}", "location": "文档开头-融资落地计划", "description": "本轮融资金额、估值、用途和计划", "value_kind": "text"},
+        {"match": "{{企业工商基础信息}}", "location": "一、项目基本情况", "description": "企业名称、成立时间、注册资本、法定代表人、注册地址和经营范围", "value_kind": "text"},
+        {"match": "{{负面清单核查结果：有无重大违法、有无行政处罚、有无影响持续经营的重大诉讼、有无失信记录分别说明}}", "location": "一、项目基本情况", "description": "重大违法、行政处罚、重大诉讼和失信记录核查结果", "value_kind": "text"},
+        {"match": "{{创始人姓名、学历、从业经历、行业资源、创业背景详细介绍}}", "location": "一、创始人简介", "description": "创始人履历与创业背景", "value_kind": "text"},
+        {"match": "{{各核心高管姓名、岗位、履历、技术 / 业务优势、任职年限}}", "location": "一、核心团队成员", "description": "核心团队成员与岗位能力", "value_kind": "text"},
+        {"match": "{{企业成立时间、股权变更、业务转型、资质获取等完整发展历程}}", "location": "一、历史沿革", "description": "企业成立、股权、业务及资质历史", "value_kind": "text"},
+        {"match": "{{时间}}", "location": "融资历史表", "description": "融资发生日期或期间", "value_kind": "date"},
+        {"match": "{{投资人}}", "location": "融资历史表", "description": "本轮投资人", "value_kind": "text"},
+        {"match": "{{投前估值/投资金额}}", "location": "融资历史表", "description": "投前估值和投资金额", "value_kind": "amount_expression"},
+        {"match": "{{是否存在业绩对赌、回购、优先清算等条款及协议原文摘要}}", "location": "融资历史表", "description": "特殊投资条款摘要", "value_kind": "text"},
+        {"match": "{{企业组织架构文字说明}}", "location": "一、组织架构", "description": "组织架构文字说明", "value_kind": "text"},
+        {"match": "{{完整股权结构图文件 / 股权结构文字明细}}", "location": "一、组织架构", "description": "股权结构图或股权明细", "value_kind": "text"},
+        {"match": "{{企业员工总人数}}", "location": "一、人员情况", "description": "企业员工总人数", "value_kind": "integer"},
+        {"match": "{{研发人员数量}}", "location": "一、人员情况", "description": "研发人员数量", "value_kind": "integer"},
+        {"match": "{{研发人员占总员工比例}}", "location": "一、人员情况", "description": "研发人员占员工总数的比例", "value_kind": "percentage"},
+        {"match": "{{主营产品 / 服务、业务模式、业务流程完整介绍}}", "location": "二、主营业务简介", "description": "主营产品、服务、商业模式与业务流程", "value_kind": "text"},
+        {"match": "{{国标行业分类代码 + 细分行业名称}}", "location": "二、主营业务行业分类", "description": "国标行业分类代码和细分行业", "value_kind": "text"},
+        {"match": "{{行业市场规模、增速、市场空间、下游需求、行业政策分析}}", "location": "二、市场情况分析", "description": "市场规模、增速、需求和政策", "value_kind": "text"},
+        {"match": "{{头部竞品企业名单、竞品优劣势、本企业差异化竞争优势}}", "location": "二、竞争对手分析", "description": "竞品与差异化竞争优势", "value_kind": "text"},
+        {"match": "{{自主核心技术、专利、软著、技术壁垒、技术研发成果}}", "location": "二、核心技术情况", "description": "核心技术、知识产权和研发成果", "value_kind": "text"},
+        {"match": "{{行业内技术梯队、技术领先性、技术迭代规划、技术短板说明}}", "location": "二、技术水平分析", "description": "技术水平、规划和短板", "value_kind": "text"},
+        {"pattern": "^\\{\\{\\d{4} (流动资产金额|非流动资产金额|流动负债金额|非流动负债金额|股东权益金额|期末现金余额|主营收入|研发费用|管理费用|销售费用|营业利润|净利润|利润总额)\\}\\}$", "location": "三、财务状况分析", "description": "对应年度财务项目金额", "value_kind": "amount"},
+        {"pattern": "^\\{\\{客户 \\d+ 全称\\}\\}$", "location": "三、主要客户表", "description": "对应年度前十大客户名称", "value_kind": "text"},
+        {"match": "{{对应销售产品}}", "location": "三、主要客户表", "description": "客户采购的产品或服务", "value_kind": "text"},
+        {"match": "{{销售金额}}", "location": "三、主要客户表", "description": "客户年度销售金额", "value_kind": "amount"},
+        {"match": "{{十大客户总收入}}", "location": "三、主要客户表", "description": "当年前十大客户销售金额合计", "value_kind": "amount"},
+        {"match": "{{企业全年总营收}}", "location": "三、主要客户表", "description": "企业对应年度总营业收入", "value_kind": "amount"},
+        {"match": "{{企业核心投资价值：技术、客户、赛道、盈利、政策、团队等优势逐条说明}}", "location": "四、投资亮点", "description": "企业核心投资价值", "value_kind": "text"},
+        {"match": "{{行业、政策、竞争、现金流、客户集中等各类风险明细}}", "location": "四、市场风险", "description": "主要市场和经营风险", "value_kind": "text"},
+        {"match": "{{对应每条风险配套落地应对措施}}", "location": "四、风险应对", "description": "对应风险的应对措施", "value_kind": "text"}
+      ]
+    }
+  }
+}

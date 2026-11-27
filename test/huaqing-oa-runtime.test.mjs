@@ -60,7 +60,7 @@ export async function apply(ctx) {
   const partialReference = await call('fixture-partial-reference', 'skill.reference', { name: 'oa-travel-reimbursement', file: 'references/partial-save.md' })
   const ledger = await call('fixture-ledger', 'travel.check', { days: [{ date: '2026-11-02', subsidyAmount: '0.00', subsidyBasis: 'Fixture explicitly claims no subsidy' }], invoices: [] })
   const workflowPlan = await call('fixture-workflow-plan', 'schema', { operation: 'oa.workflow.plan' })
-  console.log('HUAQING_OA_PROBE:' + JSON.stringify({ result, preview, denied, hasDraftInstructions: skill?.content.includes('oa expense draft'),
+  console.log('HUAQING_OA_PROBE:' + JSON.stringify({ result, preview, denied, hasDraftInstructions: skill?.content.includes('oa.expense.draft'),
     travelSkillLoaded: Boolean(travelSkill?.content && travelReference.value?.content.includes(travelSkill.content.trim())),
     partialReferenceLoaded: !partialReference.isError && Boolean(partialReference.value?.content), ledger: ledger.value, workflowPlan: workflowPlan.value }))
 }
@@ -109,7 +109,7 @@ export async function apply(ctx) {
     expect(formLink.searchParams.get('requestId')).toBe(fixture.requestId)
     expect([...formLink.searchParams.keys()]).toEqual(['requestId'])
 
-    expect(preview.value?.envelope?.data, JSON.stringify(preview)).toMatchObject({ dryRun: true, execution: null })
+    expect(preview.value?.envelope?.error?.code, JSON.stringify(preview)).toBe('OA_EXPENSE_APPLICATION_REQUIRED')
     expect(denied).toMatchObject({ isError: true, error: { info: { code: 'HUAQING_OA_APPROVAL_REQUIRED' } } })
     expect(fixture.requests.some(request => request.operator === fixture.operatorId)).toBe(true)
     expect(fixture.requests.map(request => request.route)).toEqual(['authorize', 'token', 'person', 'detail'])

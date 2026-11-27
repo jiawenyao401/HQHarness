@@ -14,7 +14,7 @@ try {
   if (!root || !isAbsolute(root)) throw new Error('Missing installation root')
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   const state = await readFile(join(root, 'dist/providers/oa/resource-state.js'), 'utf8')
-  if (manifest.version !== '0.1.0-dev.70' || createHash('sha256').update(state).digest('hex') !== '6ff4e897b8c68e039cac15afe760850430d8080f613ca5d8ebf8e73de3e9d0e9') throw new Error('Incompatible CLI')
+  if (manifest.version !== '0.1.0-dev.70' || createHash('sha256').update(state).digest('hex') !== '5ab367a70bfff3300ba84cc43dff0f8783019b3cb940e43e0fb3cf686a9acbc1') throw new Error('Incompatible CLI')
   const load = file => import(pathToFileURL(join(root, 'dist', file)).href)
   const [{ legacyExpenseOperations, legacyExpenseReadHandlers }, { oaWriteHandlers, oaWriteOperations }, extension] = await Promise.all([
     load('compat/oa-expense/registry.js'), load('compat/oa-expense/write-operations.js'), createDraftFill(root)

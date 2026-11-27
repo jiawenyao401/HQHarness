@@ -28,7 +28,7 @@ export const draftFillOperation = {
       payments: { type: 'array', minItems: 1, maxItems: 20, items: object({ payee: text, bank: text, account: text, amount: money }) },
       days: { type: 'array', minItems: 1, maxItems: 31, items: {
         ...object({
-          date, departureTime: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}$' },
+          date, dayFraction: { enum: [0.5, 1] }, departureTime: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}$' },
           arrivalTime: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}$' },
           origin: city, destination: city, transport: text, note: text,
           subsidy: object({ amount: money, policyBasis: text })

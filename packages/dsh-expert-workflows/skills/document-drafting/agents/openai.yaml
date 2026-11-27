@@ -1,0 +1,4 @@
+interface:
+  display_name: "文书起草"
+  short_description: "识别公司名，按立项模板填充 Word，并输出「公司名项目立项材料征集」"
+  default_prompt: "使用 $document-drafting 从真实 Word 模板读取字段，识别公司名称，规范化数据并校验完整性，生成按公司名称命名的项目立项材料。"

@@ -162,6 +162,10 @@ it('preserves uncertain invoice admission locks, serializes draft saves and bloc
   try {
     const admission = begin('oa.expense.invoice.save')
     state.claimExpenseResources(app, admission.id, target, [{ kind: 'invoice', resourceKey: hashWriteInput(['invoice', '26317000000000000017']) }])
+    state.startStep(admission.claim, 'invoice-original-upload')
+    state.finishStepWithReceipts(admission.claim, 'invoice-original-upload', ['601'])
+    state.startStep(admission.claim, 'invoice-preview')
+    state.finishStep(admission.claim, 'invoice-preview', { status: 'succeeded' })
     state.startStep(admission.claim, 'invoice-save')
     state.finishExecution(admission.claim, { status: 'uncertain', errorCode: 'WRITE_EXECUTION_UNCERTAIN' })
     state.markExpenseResourcesUncertain(app, admission.id, target)
@@ -333,6 +337,9 @@ it('NKQT-158 separates original and extension or change tickets on the same day 
 it('uploads an original OFD through official OCR and links the real infoId to the existing row with independent readback', async () => {
   const { draft, call, input, oa } = await fixture()
   const ticket = input.invoices[0]
+  ticket.totalAmount = '900.00'
+  ticket.claimedAmount = ticket.allocations[0].amount = '0.00'
+  input.expectedTotal = input.payments[0].amount = '140.00'
   const { number, buyer, date, totalAmount } = ticket
   const infoId = '9007199254740994111'
   draft.invoiceGateway = { number, buyer, date, totalAmount, infoId }
@@ -362,6 +369,8 @@ it('uploads an original OFD through official OCR and links the real infoId to th
   expect(draft.rows.filter(row => row.fieldId === mapping.description.fieldId)).toHaveLength(2)
   expect(draft.rows.find(row => row.fieldId === mapping.invoice.fieldId && row.dataIndex === 1)?.dataOptions).toEqual([{ optionId: infoId }])
   expect(draft.rows.find(row => row.fieldId === mapping.description.fieldId && row.dataIndex === 1)?.content).toContain('；已关联')
+  expect(draft.rows.find(row => row.fieldId === mapping.invoiceAmount.fieldId && row.dataIndex === 1)?.content).toBe('900.00')
+  expect(draft.rows.find(row => row.fieldId === mapping.transportationAmount.fieldId && row.dataIndex === 1)?.content).toBe(ticket.claimedAmount)
   const inspected = await call('oa.expense.inspect', { targetRequestId: input.targetRequestId })
   expect(inspected.envelope.data.referencedInvoiceIds).toEqual([infoId])
   const state = new OaResourceState(oa.env.HUAQING_STATE_HOME, { readOnly: true })
@@ -428,4 +437,49 @@ it('returns validated OA preview fields even when later admission fails without 
   expect(report.envelope?.ok).toBe(false)
   expect(report.envelope?.error?.recognizedInvoice, JSON.stringify(report)).toEqual({ number, buyer, date, totalAmount })
   expect(draft.invoiceGateway.uploaded).toBe(1)
+})
+
+it('writes half a day at an 80 yuan daily rate and preserves the checked subsidy total', () => {
+  const input = facts()
+  input.days[0].dayFraction = 0.5
+  input.days[0].subsidy.amount = '40.00'
+  input.expectedTotal = '360.00'
+  delete input.payments
+  const patch = extension.form(extension.parse(input))
+  const amount = name => patch.dataDetails.find(row => row.fieldId === mapping[name].fieldId && row.dataIndex === 1)?.content
+  expect([amount('dayCount'), amount('dailySubsidy'), amount('subsidyAmount')]).toEqual(['0.5', '80.00', '40.00'])
+})
+
+it('E10-ROUTE assigns the arrival day of an overnight rail segment to that segment even with a later trip', () => {
+  const dates = ['2026-11-10','2026-11-11','2026-11-12']
+  const input = segmentInput(facts(), dates, [[0,'北京市','上海市','100.00','23'],[2,'上海市','深圳市','50.00','09']])
+  Object.assign(input.segments[0], { arrivalDate: dates[1], arrivalTime: dates[1] + ' 06' })
+  const patch = extension.form(extension.parse(input))
+  const column = name => patch.dataDetails.filter(row => row.fieldId === mapping[name].fieldId).map(row => row.content)
+  expect(column('arrivalTime')).toEqual(['2026-11-11 06'])
+  expect(column('dayCount')).toEqual(['2','1'])
+  expect(column('rowTotal')).toEqual(['140.00','70.00'])
+})
+
+it('E10-MONEY retains per-person payment rows and rejects a one-cent difference before saving', () => {
+  const input = facts()
+  input.payments = [
+    { payee: '测试甲', bank: '合成银行', account: 'TEST-A', amount: '200.00' },
+    { payee: '测试乙', bank: '合成银行', account: 'TEST-B', amount: '140.00' }
+  ]
+  const patch = extension.form(extension.parse(input))
+  expect(patch.dataDetails.filter(row => row.fieldId === mapping.payee.fieldId).map(row => row.content)).toEqual(['测试甲','测试乙'])
+  input.payments[1].amount = '139.99'
+  expect(() => extension.parse(input)).toThrow()
+})
+
+it('M02 uploads an E10 TXT support document by the ordinary multipart route', async () => {
+  const { call, oa } = await fixture()
+  const path = join(resolve(oa.configPath, '..'), 'support.txt')
+  await writeFile(path, 'E10 ordinary support')
+  const check = await call('oa.file.inspect', { paths: [path] })
+  expect(check.envelope?.data?.files[0]).toMatchObject({ mediaType: 'text/plain', byteLength: 20 })
+  const uploaded = await call('oa.file.upload', { path }, { confirm: true, idempotencyKey: 'txt-support' })
+  expect(uploaded.envelope?.data).toMatchObject({ uploaded: true, fileId: 'TXT_SUPPORT' })
+  expect(oa.requests.filter(item => item.route === 'upload')).toHaveLength(1)
 })

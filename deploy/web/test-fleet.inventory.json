@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "source": "wwb",
+  "targets": [
+    {
+      "id": "wwb",
+      "name": "武文斌",
+      "container": "hqharness-web",
+      "url": "http://192.168.2.10:18090/",
+      "imageFile": "/data/agentos-ws00-deployments/dsh-download-fleet-20261125/wwb/download.override.json"
+    },
+    {
+      "id": "chailishen",
+      "name": "柴立身",
+      "container": "dsh-test-chailishen",
+      "url": "http://192.168.2.10:18120/",
+      "imageFile": "/data/hqharness-test/seven-20261124/chailishen/compose.json"
+    },
+    {
+      "id": "yangheqi",
+      "name": "杨贺淇",
+      "container": "dsh-test-yangheqi",
+      "url": "http://192.168.2.10:18121/",
+      "imageFile": "/data/hqharness-test/seven-20261124/yangheqi/compose.json"
+    },
+    {
+      "id": "yaozhiqing",
+      "name": "姚志清",
+      "container": "dsh-test-yaozhiqing",
+      "url": "http://192.168.2.10:18122/",
+      "imageFile": "/data/hqharness-test/seven-20261124/yaozhiqing/compose.json"
+    },
+    {
+      "id": "liujun",
+      "name": "刘军",
+      "container": "dsh-test-liujun",
+      "url": "http://192.168.2.10:18123/",
+      "imageFile": "/data/hqharness-test/seven-20261124/liujun/compose.json"
+    },
+    {
+      "id": "jiawenyao",
+      "name": "贾文耀",
+      "container": "dsh-test-jiawenyao",
+      "url": "http://192.168.2.10:18124/",
+      "imageFile": "/data/hqharness-test/seven-20261124/jiawenyao/compose.json"
+    },
+    {
+      "id": "ningwenjie",
+      "name": "宁文杰",
+      "container": "dsh-test-ningwenjie",
+      "url": "http://192.168.2.10:18125/",
+      "imageFile": "/data/hqharness-test/seven-20261124/ningwenjie/compose.json"
+    }
+  ],
+  "requiredSkills": [
+    "oa-reception-expense",
+    "oa-business-travel-application",
+    "oa-travel-reimbursement",
+    "oa-workflow-commuting-expense-reimbursement",
+    "project-assessment",
+    "investment-contract-review",
+    "document-drafting"
+  ]
+}

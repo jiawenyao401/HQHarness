@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,7 +9,7 @@ import { createHuaqingOaFixture } from './fixtures/huaqing-oa.mjs'
 const root = resolve('.build/huaqing-cli')
 const load = file => import(pathToFileURL(join(root, file)).href)
 const { homeExpenseFormId, homeExpenseFieldMappings } = await load('dist/compat/oa-expense/home-expense-form.js')
-const { expenseFormId, expenseFieldMappings } = await load('dist/compat/oa-expense/expense-form.js')
+const { expenseFormId, expenseFieldMappings, expenseApplicantOrganizationFields } = await load('dist/compat/oa-expense/expense-form.js')
 const { searchHomeCities } = await load('dist/providers/oa/home-city.js')
 const { runOperation } = await load('examples/node-process.mjs')
 const cleanup = []
@@ -36,7 +37,8 @@ async function fixture() {
   const config = await readFile(oa.configPath, 'utf8')
   const input = { expenseType: 'home-travel', mode: 'incomplete', reimburseeName: oa.operatorName,
     applicationDate: '2026-11-18', reason: 'SYNTHETIC 往返居住地草稿测试',
-    trips: [{ origin: city('保定市'), destination: city('天津市'), residence: city('天津市'), transport: 'SYNTHETIC' }],
+    trips: [{ origin: city('保定市'), destination: city('天津市'), residence: city('天津市'), note: '雄安端=白洋淀站' },
+      { origin: city('天津市'), destination: city('保定市'), residence: city('天津市'), note: '雄安端=容城县' }],
     materials: [{ path: material, kind: 'support' }] }
   return { oa, dynamic, call, config, input }
 }
@@ -71,14 +73,13 @@ it('requires exact workflow selection when two compatible specialist workflows r
   expect(f.dynamic.creates[0].flow.id).toBe('19')
 })
 
-it('does not infer a missing residence when saving an explicitly incomplete draft', async () => {
+it('stops before upload or creation when residence is unknown', async () => {
   const f = await fixture()
-  const input = { ...f.input, workflowId: '17', trips: [{}] }
-  ok(await f.call('oa.expense.home.draft', input, { confirm: true, idempotencyKey: 'missing-facts' }))
-  expect(f.dynamic.creates[0].rows.some(row => row.fieldId === homeExpenseFieldMappings.residence.fieldId)).toBe(false)
-  const note = f.dynamic.creates[0].rows.find(row => row.fieldId === homeExpenseFieldMappings.pending.fieldId).content
-  expect(note).toContain('居住地')
-  expect(note).toContain('不得提交')
+  const input = { ...f.input, workflowId: '17', trips: f.input.trips.map(({ residence, ...rest }) => rest) }
+  const result = await f.call('oa.expense.home.draft', input, { confirm: true, idempotencyKey: 'missing-facts' })
+  expect(result.envelope.error.code).toBe('OA_HOME_RESIDENCE_MISMATCH')
+  expect(f.dynamic.creates).toHaveLength(0)
+  expect(f.dynamic.uploads ?? []).toHaveLength(0)
 })
 
 it('rejects wrong or inaccessible selectors and ignores obsolete configured workflow targets', async () => {
@@ -96,10 +97,13 @@ it('rejects wrong or inaccessible selectors and ignores obsolete configured work
 
 it('creates a timestamp-suffixed travel draft without configuration and requires selection for identical workflow names', async () => {
   const f = await fixture()
-  const fields = Object.values(expenseFieldMappings).map(({ fieldId: id, ...field }) => ({ id, ...field, name: field.dataKey, required: false, delete: false }))
+  const fields = Object.values({ ...expenseFieldMappings, ...expenseApplicantOrganizationFields }).map(({ fieldId: id, ...field }) => ({ id, ...field, name: field.dataKey, required: false, delete: false }))
   f.dynamic.workflows = ['37', '38'].map(id => ({ id, name: '差旅费报销(2026-09-02 15:55:02)', formId: expenseFormId, fields }))
-  const input = { mode: 'incomplete', travelerName: f.oa.operatorName, applicationDate: '2026-11-18',
-    reason: 'SYNTHETIC travel draft', destination: 'SYNTHETIC', materials: [] }
+  f.dynamic.organization = [{ id: '61', type: 'department', subcompanyid: '62' }, { id: '62', type: 'subcompany' }]
+  const material = f.input.materials[0]
+  const sha256 = createHash('sha256').update(await readFile(material.path)).digest('hex')
+  const input = { mode: 'incomplete', fillApplicantOrganization: true, applicationProof:{ sha256, subcompanyId:'62' }, travelerName: f.oa.operatorName, applicationDate: '2026-11-18',
+    reason: 'SYNTHETIC travel draft', destination: 'SYNTHETIC', materials: [{ ...material, sha256 }] }
   const execution = { confirm: true, idempotencyKey: 'selected-travel' }
   const ambiguous = await f.call('oa.expense.draft', input, execution)
   expect(ambiguous.envelope?.error?.code).toBe('OA_SPECIALIST_WORKFLOW_AMBIGUOUS')

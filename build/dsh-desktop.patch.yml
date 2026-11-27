@@ -51,6 +51,8 @@
   disabled: true
 
 - insert:
+    - id: dsh-expert-skills
+      name: dsh-expert-skills
     - id: dsh-desktop-client-ui
       name: dsh-desktop-client-ui
 
@@ -141,3 +143,8 @@
 # OA forms open in the existing in-app Sidebar Browser on both surfaces.
 - id: ui-sidebar-browser
   disabled: false
+
+# Business skills are independent of the expert card UI.
+- insert:
+    - id: dsh-expert-workflows
+      name: dsh-expert-workflows

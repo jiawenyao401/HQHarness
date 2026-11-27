@@ -30,8 +30,8 @@ async function fixture() {
 }
 
 /** Synthetic PDF with a real xref; both paths exercise the installed PDF engine. */
-function pdf(scan) {
-  const content = scan ? 'q 100 0 0 100 0 0 cm /Im1 Do Q' : 'BT /F1 12 Tf 10 50 Td (Invoice total 123.45) Tj ET'
+function pdf(scan, text = 'Invoice total 123.45') {
+  const content = scan ? 'q 100 0 0 100 0 0 cm /Im1 Do Q' : `BT /F1 12 Tf 10 50 Td (${text}) Tj ET`
   const resource = scan ? '/XObject << /Im1 5 0 R >>' : '/Font << /F1 5 0 R >>'
   const raster = deflateSync(Buffer.from([255, 255, 255, 0, 0, 0, 0, 0, 0, 255, 255, 255]))
   const objects = [
@@ -223,4 +223,12 @@ it.skipIf(process.platform === 'win32')('extracts an approved archive then reads
       { skill: 'offline-document-parser', source: join(targetPath, 'b.ofd'), text: '票号 12345' }
     ]
   })
+})
+
+it('renders application pages whose text layer contains glyph codes instead of words', async () => {
+  const f = await fixture()
+  const path = join(f.workspace, 'application.pdf')
+  await writeFile(path, pdf(false, '/0/1/2/3/4/5/6/7/8'))
+  const result = await f.read('materials.read', { path })
+  expect(result.pages[0]).toMatchObject({ text: '', needsVisualRead: true, image: { attachmentId: 'fixture-image' } })
 })

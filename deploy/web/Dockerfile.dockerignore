@@ -22,6 +22,9 @@
 !deploy/web/profile.patch.yml
 !deploy/web/entrypoint.mjs
 !deploy/web/smoke.py
+!deploy/web/legal-retrieval.mjs
+!deploy/web/install-reception-cli.sh
+!deploy/web/huaqing-reception
 **/node_modules
 **/.env
 **/secrets

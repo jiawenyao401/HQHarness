@@ -45,7 +45,7 @@ export async function createDraftFill(root) {
       const tickets = input.invoices
       if (new Set(tickets.map(t => t.number)).size !== tickets.length ||
           tickets.some(t => !calendar(t.date) || invoiceDescription(t).length > 100 ||
-            cents(t.claimedAmount) <= 0n || cents(t.claimedAmount) > cents(t.totalAmount)) ||
+            cents(t.totalAmount) <= 0n || cents(t.claimedAmount) > cents(t.totalAmount)) ||
           tickets.reduce((sum, t) => sum + cents(t.claimedAmount), 0n) !== cents(input.expectedTotal)) invalid()
       return input
     }
@@ -93,9 +93,9 @@ export async function createDraftFill(root) {
   function segmentExpenseRows(input) {
     const tickets = new Map(input.invoices.map(invoice => [invoice.number, invoice]))
     const rows = input.segments.map(segment => ({ segment, days: [], expenses: { transport: cents(tickets.get(segment.invoiceNumber).claimedAmount), lodging: 0n, other: 0n } }))
-    // The first segment departing on/after a verified day owns that day.
-    // On an itinerary's last arrival day, fall back to the last segment.
-    const owner = date => rows.find(row => row.segment.departureDate >= date) ?? rows.at(-1)
+    // Attribute a travel day to the first segment covering it, including overnight arrivals.
+    const owner = date => rows.find(({ segment }) => segment.departureDate <= date && date <= segment.arrivalDate)
+      ?? rows.find(({ segment }) => segment.departureDate > date) ?? rows.at(-1)
     for (const day of input.days) owner(day.date).days.push(day)
     for (const ticket of input.invoices) {
       if (ticket.category !== 'transport') {
@@ -106,7 +106,7 @@ export async function createDraftFill(root) {
     return rows.map(({segment, days, expenses}) => {
       const subsidy = days.reduce((sum, day) => sum + cents(day.subsidy.amount), 0n)
       const note = [`票号${segment.invoiceNumber}`, `${segment.departureDate}→${segment.arrivalDate}`,
-        ...(days.length > 1 ? [`合计${days.length}天（${days[0].date.slice(5)}至${days.at(-1).date.slice(5)}）`] : []), segment.note].join('；')
+        ...(days.length > 1 ? [`覆盖${days.length}个自然日（${days[0].date.slice(5)}至${days.at(-1).date.slice(5)}）`] : []), segment.note].join('；')
       return { day: segment, days, note: note.length > 100 ? note.slice(0, 99).replace(/[\uD800-\uDBFF]$/u, '') + '…' : note,
         amounts: { transport: format(expenses.transport), lodging: format(expenses.lodging), other: format(expenses.other),
           transportInvoiceCount: 1, subsidy: format(subsidy), total: format(expenses.transport + expenses.lodging + expenses.other + subsidy) } }
@@ -148,7 +148,7 @@ export async function createDraftFill(root) {
     const options = (name, value, dataIndex) => dataDetails.push({ fieldId: mapping[name].fieldId, dataIndex, dataOptions: value })
     input.invoices.forEach((invoice, i) => {
       content('invoiceDate', invoice.date, i + 1)
-      content('invoiceAmount', invoice.claimedAmount, i + 1)
+      content('invoiceAmount', invoice.totalAmount, i + 1)
       content('description', invoiceDescription(invoice), i + 1)
     })
     if (input.rowMode === 'invoiceFacts') return { formId: expenseFormId, module: 'workflow', dataDetails }
@@ -167,11 +167,12 @@ export async function createDraftFill(root) {
       options('traveler', [{ optionId: input.travelerId, type: 'user' }], row)
       options('origin', [day.origin], row)
       options('arrivalPlace', [day.destination], row)
-      const rates = new Set(days.map(day => day.subsidy.amount))
+      const dayCount = days.reduce((sum, item) => sum + (item.dayFraction ?? 1), 0)
+      const rates = new Set(days.map(item => format(cents(item.subsidy.amount) * (item.dayFraction === 0.5 ? 2n : 1n))))
       for (const [name, value] of Object.entries({ departureTime: day.departureTime, arrivalTime: day.arrivalTime, transport: day.transport,
         documentCount: String(amounts.transportInvoiceCount), transportationAmount: amounts.transport, lodgingAmount: amounts.lodging,
-        localTransportAmount: '0.00', otherAmount: amounts.other, dayCount: String(days.length),
-        dailySubsidy: rates.size > 1 ? undefined : (days[0]?.subsidy.amount ?? '0.00'),
+        localTransportAmount: '0.00', otherAmount: amounts.other, dayCount: String(dayCount),
+        dailySubsidy: rates.size > 1 ? undefined : (rates.values().next().value ?? '0.00'),
         subsidyAmount: amounts.subsidy, rowTotal: amounts.total, note })) {
         if (value !== undefined) content(name, value, row)
       }
@@ -220,7 +221,12 @@ export async function createDraftFill(root) {
       structural: complete.validateExpenseCompleteMetadata({ ...fields, fields: fields.fields.map(field => ({ ...field, required: false })) }),
       required: fields.fields.map(field => [field.fieldId, field.required]).sort()
     })
+    if (input.travelerId !== operator.operatorId) invalid('OA_EXPENSE_SELF_REQUIRED')
     const current = await read(client, operator, input, !after)
+    if (input.payments?.length) {
+      const { verifyPaymentOwner } = await load('compat/oa-expense/payment-split.js')
+      await verifyPaymentOwner(client, input.travelerId, input.payments)
+    }
     const travelers = current.rows.filter(row => row.fieldId === mapping.traveler.fieldId).flatMap(row => row.dataOptions.map(option => option.optionId))
     if (!travelers.length || travelers.some(id => id !== input.travelerId) ||
       current.rows.some(row => row.fieldId === mapping.invoice.fieldId && row.dataOptions.length)) invalid('OA_DRAFT_FILL_TARGET_CONFLICT')

@@ -460,13 +460,22 @@ export function offlineParsingGuard(agent, name, args) {
   if (hasDocs && explicitParser.test(JSON.stringify(args ?? {}))) return 'HUAQING_OFFLINE_REQUIRED: Use huaqing_offline_file for these PDF/OFD/XML files or archives; reuse the canonical parse output. If parsing fails, report it instead of changing parsers.'
 }
 
+// Some E10 exports expose sequences of glyph indices in place of Chinese text.
+export function pageNeedsVisualRead(page) {
+  if (page.status === 'needs_ocr') return true
+  if (typeof page.text !== 'string') return false
+  const glyphRuns = page.text.match(/(?:\/\d{1,5}){5,}/gu)
+  return glyphRuns !== null && glyphRuns.join('').length > page.text.length / 3
+}
+
 function modelEvidence(files) {
   const allowance = Math.min(12000, Math.floor(22000 / files.length))
   return files.map(file => {
     const { source, format, skill, recognition, parserRevision, input_sha256, status, elapsedMs, cacheHit, ok, error, entry, archive } = file
-    const text = typeof file.text === 'string' ? file.text : ''
+    const visual = file.pages?.filter(pageNeedsVisualRead) ?? []
+    const text = visual.length ? file.pages.filter(page => !pageNeedsVisualRead(page)).map(page => page.text ?? '').join('\n') : (typeof file.text === 'string' ? file.text : '')
     return { source, format, skill, recognition, parserRevision, input_sha256, status, elapsedMs, cacheHit, ok, error, entry, archive,
-      needsVisualPages: file.pages?.filter(page => page.status === 'needs_ocr').map(page => page.page).slice(0, 100),
+      needsVisualPages: visual.map(page => page.page).slice(0, 100),
       ...(text.length ? { text: text.slice(0, allowance), textTruncated: text.length > allowance } : {}) }
   })
 }

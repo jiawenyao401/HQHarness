@@ -1,0 +1,4 @@
+interface:
+  display_name: "项目研判"
+  short_description: "基于 qcc 核验项目主体合规、业务真实性与行业竞争力，形成研判建议"
+  default_prompt: "使用 $project-assessment 对这个项目开展 qcc 主体合规和业务竞争力研判。"

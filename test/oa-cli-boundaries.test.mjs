@@ -28,6 +28,7 @@ async function fixture(outcome = 'allowed-once', mode = 'workspace-write') {
       let uploads = 0
       let saves = 0
       export function runOperation({ operation, input, profile, execution, env }) {
+        if (operation === 'oa.city.search') return { envelope: { ok: true, data: { items: input.query === '保定市' ? [{cityName: '保定市'}] : [] } } }
         if (operation === 'auth.logout') { auth = 'logged-out'; return { envelope: { ok: true } } }
         if (operation === 'auth.status') return { envelope: { ok: true, data: { status: auth } } }
         if (operation === 'auth.login') { auth = 'active'; return { envelope: { ok: true, data: { status: auth } } } }
@@ -417,4 +418,33 @@ it.each([
   const r = await tools.get().execute({ operation: 'oa.expense.inspect', profile: 'oa-test', input: { expenseType: 'home-travel', targetRequestId: '985' } }, exec)
   expect(Boolean(r.invoiceUploads?.attempted?.[0]?.infoId)).toBe(upload)
   expect(request.mock.calls.filter(([q]) => q.reason.includes('oa.expense.invoice.save'))).toHaveLength(upload ? 1 : 0)
+})
+
+it('D03 stops ordinary travel approval submission and its preparation before dispatch', async () => {
+  const f = await fixture()
+  f.events.push({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '普通差旅报销，把旧单复制并送审' }] } })
+  await expect(f.call('oa.workflow.submit', { targetRequestId: '123' }, { confirm: true })).rejects.toThrow('待提交草稿')
+  await expect(f.call('operations.prepare', { operation: 'oa.workflow.submit', targetRequestId: '123' })).rejects.toThrow('待提交草稿')
+  expect(f.request).not.toHaveBeenCalled()
+})
+
+it('R01 maps the three Xiongan counties in ordinary travel and keeps the original place', async () => {
+  const f = await fixture()
+  f.events.push({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '普通差旅报销' }] } })
+  for (const query of ['容城县','河北雄县','安新县','雄安新区']) {
+    const reply = await f.call('oa.city.search', { query })
+    expect(reply).toMatchObject({ originalPlace: query, envelope: { data: { items: [{ cityName: '保定市' }] } } })
+  }
+})
+
+it.each(['oa.expense.payment.fill', 'oa.expense.home.fill'])('passes the whole private split to %s', async operation => {
+  const { workspace, tools, exec } = await fixture()
+  const path = join(workspace, 'split.json')
+  const payments = ['12345678', '87654321'].map((account, i) => ({payee: '测试' + i, bank:'测试银行', account, amount:'1.00'}))
+  await writeFile(path, JSON.stringify({payments}))
+  const args = {operation, profile:'oa-test', input:{targetRequestId:'986',expectedRevision:'a'.repeat(64)},
+    paymentFile:path, execution:{dryRun:true}}
+  const result = await tools.get().execute(args, exec)
+  expect(result.input.payments).toEqual(payments)
+  await expect(tools.get().execute({...args, input:{...args.input, paymentFromHistory:true}}, exec)).rejects.toThrow()
 })

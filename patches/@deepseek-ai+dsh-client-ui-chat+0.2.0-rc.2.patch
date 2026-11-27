@@ -1,11 +1,11 @@
 diff --git a/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js b/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js
-index f997683..e5482e0 100644
 --- a/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js
 +++ b/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js
-@@ -115,6 +115,22 @@ window.__ModuleLoader__.load({
+@@ -114,6 +114,22 @@
+ 		function fileMediaUrl(base, path) {
  			if (!/^https?:/u.test(base) && !base.startsWith("dsh-app://app/") || !isAbsoluteWorkspacePath(path) || /^[/\\]{2}/u.test(path) || /[\u0000-\u001f\u007f]/u.test(path)) return void 0;
  			return new URL(`api/file?path=${encodeURIComponent(path)}`, base).href;
- 		}
++		}
 +		function hostPathForOpen(cwd, path) {
 +			const normalized = path.replace(/\\/g, "/");
 +			if (isAbsoluteWorkspacePath(normalized)) return path;
@@ -21,11 +21,10 @@ index f997683..e5482e0 100644
 +			}
 +			if (options?.line === void 0) ctx.sidebarRight.openResource(address);
 +			else ctx.sidebarRight.openResource(address, { params: { line: options.line } });
-+		}
+ 		}
  		//#endregion
  		//#region lib/types/client/contract/snapshot.js
- 		const EMPTY_LIST$1 = [];
-@@ -217,7 +233,7 @@ window.__ModuleLoader__.load({
+@@ -217,7 +233,7 @@
  			const tag = document.createElement("style");
  			tag.dataset.plugin = "@deepseek-ai/dsh-client-ui-chat";
  			tag.dataset.pluginCss = tagId$17;
@@ -34,7 +33,7 @@ index f997683..e5482e0 100644
  			document.head.appendChild(tag);
  		}
  		var MessageItem_module_css_default = {
-@@ -234,6 +250,7 @@ window.__ModuleLoader__.load({
+@@ -234,6 +250,7 @@
  			"compactionTitle": "Sixlwa_compactionTitle",
  			"contextRow": "Sixlwa_contextRow",
  			"fileCard": "Sixlwa_fileCard",
@@ -42,7 +41,7 @@ index f997683..e5482e0 100644
  			"fileContent": "Sixlwa_fileContent",
  			"fileIcon": "Sixlwa_fileIcon",
  			"fileMeta": "Sixlwa_fileMeta",
-@@ -1220,6 +1237,7 @@ window.__ModuleLoader__.load({
+@@ -1220,6 +1237,7 @@
  			if (code === "ACCOUNT_SIGNED_OUT") return t("message.failure.accountSignedOut");
  			if (code === "ACCOUNT_SIGN_IN_REQUIRED") return t("message.failure.accountSignInRequired");
  			if (code === "QUOTA" || code === "ACCOUNT_QUOTA") return t("message.failure.quota");
@@ -50,9 +49,88 @@ index f997683..e5482e0 100644
  			return code === "AUTH" ? t("message.failure.auth") : message;
  		}
  		function ModelRetryItem({ node, active, t }) {
-@@ -1329,12 +1347,13 @@ window.__ModuleLoader__.load({
+@@ -1328,13 +1346,92 @@
+ 				})]
  			});
  		}
++		/** Read the original upload only after resolving its reference in this Session. */
++		async function readUploadedFileDownload(sessionId, attachmentId, signal) {
++			const query = new URLSearchParams({ sessionId: String(sessionId), attachmentId: String(attachmentId) });
++			const resolved = await fetch(`api/session/fileHostPath?${query}`, { credentials: "same-origin", signal });
++			if (!resolved.ok) throw new Error(`HTTP ${resolved.status}`);
++			const result = await resolved.json();
++			if (!result.ok) throw new Error(result.error?.code ?? "FILE_NOT_AVAILABLE");
++			const file = result.value;
++			if (typeof file?.path !== "string" || !isAbsoluteWorkspacePath(file.path) || typeof file.name !== "string" || !file.name) throw new Error("INVALID_FILE_REFERENCE");
++			const response = await fetch(`api/file?${new URLSearchParams({ path: file.path })}`, { credentials: "same-origin", signal });
++			if (!response.ok) throw new Error(`HTTP ${response.status}`);
++			const blob = await response.blob();
++			if (typeof file.bytes === "number" && blob.size !== file.bytes) throw new Error("FILE_SIZE_MISMATCH");
++			signal?.throwIfAborted();
++			return { name: file.name, blob };
++		}
++		async function saveUploadedFileDownload(sessionId, attachmentId, signal) {
++			const file = await readUploadedFileDownload(sessionId, attachmentId, signal);
++			signal?.throwIfAborted();
++			const url = URL.createObjectURL(file.blob), link = document.createElement("a");
++			try {
++				link.href = url;
++				link.download = file.name;
++				document.body.appendChild(link);
++				link.click();
++			} finally {
++				link.remove();
++				setTimeout(() => URL.revokeObjectURL(url), 60000);
++			}
++		}
++		/** Separate preview and download buttons; cancel reads when the card leaves the view. */
++		function UploadedMessageFile({ attachment, onOpenUploadedFile, t }) {
++			const [busy, setBusy] = (0, react.useState)(false);
++			const [error, setError] = (0, react.useState)(false);
++			const request = (0, react.useRef)(null);
++			(0, react.useEffect)(() => {
++				request.current = null; setBusy(false); setError(false);
++				return () => request.current?.abort();
++			}, [attachment.file.attachmentId]);
++			const enabled = onOpenUploadedFile !== void 0 && attachment.file.attachmentId !== void 0;
++			const download = async () => {
++				if (!enabled || request.current !== null) return;
++				const controller = new AbortController();
++				request.current = controller;
++				setBusy(true);
++				setError(false);
++				try {
++					await onOpenUploadedFile(attachment.file.attachmentId, { download: true, signal: controller.signal });
++				} catch (failure) {
++					if (!controller.signal.aborted) setError(true);
++				} finally {
++					if (!controller.signal.aborted) { request.current = null; setBusy(false); }
++				}
++			};
++			return (0, react_jsx_runtime.jsxs)("div", {
++				className: MessageItem_module_css_default.fileCard,
++				"data-uploaded-file-card": true,
++				children: [(0, react_jsx_runtime.jsxs)(enabled ? "button" : "span", {
++					type: enabled ? "button" : void 0,
++					className: MessageItem_module_css_default.fileCardButton,
++					style: { display: "flex", flex: 1, minWidth: 0, alignItems: "center", gap: 10, background: "transparent", border: 0, padding: 0, textAlign: "left" },
++					title: attachment.file.name,
++					onClick: enabled ? () => onOpenUploadedFile(attachment.file.attachmentId) : void 0,
++					children: [(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.FileTypeIcon, { path: attachment.file.name, className: MessageItem_module_css_default.fileIcon }),
++					(0, react_jsx_runtime.jsxs)("span", { className: MessageItem_module_css_default.fileContent, children: [
++						(0, react_jsx_runtime.jsx)("span", { className: MessageItem_module_css_default.fileName, children: attachment.file.name }),
++						(0, react_jsx_runtime.jsx)("span", { className: MessageItem_module_css_default.fileMeta, children: [(0, _deepseek_ai_dsh_client_ui_primitives.fileExtension)(attachment.file.name).toUpperCase().slice(0, 8), (0, _deepseek_ai_dsh_client_ui_primitives.fileSizeText)(attachment.file.bytes)].filter(Boolean).join(" ") }),
++						error && (0, react_jsx_runtime.jsx)("span", { role: "status", style: { color: "var(--dsw-alias-state-error-primary)", fontSize: 12 }, children: t("file.downloadFailed") })
++					] })]
++				}), enabled && (0, react_jsx_runtime.jsx)("button", {
++					type: "button", disabled: busy, "aria-busy": busy || void 0,
++					"aria-label": t("file.downloadNamed", { name: attachment.file.name }),
++					onClick: download,
++					style: { flex: "none", cursor: busy ? "wait" : "pointer", color: "var(--dsw-alias-label-secondary)", font: "inherit", fontSize: 12, background: "transparent", border: 0, borderRadius: 4, padding: "6px 2px" },
++					children: t(busy ? "file.downloading" : error ? "file.downloadRetry" : "file.download")
++				})]
++			});
++		}
  		/** Right-aligned bubble shared by user and steering rows. */
 -		function UserStyleBubble({ content, renderMessageImages, actions, pending = false, echo = false, referenceLabels = [], skillNames = [], previewAttachments, references, t }) {
 +		function UserStyleBubble({ content, renderMessageImages, actions, pending = false, echo = false, referenceLabels = [], skillNames = [], previewAttachments, references, onOpenUploadedFile, footer = null, t }) {
@@ -66,23 +144,28 @@ index f997683..e5482e0 100644
  			return (0, react_jsx_runtime.jsxs)("div", {
  				className: MessageItem_module_css_default.userRow,
  				"data-pending-steering": pending || void 0,
-@@ -1349,9 +1368,13 @@ window.__ModuleLoader__.load({
+@@ -1349,31 +1446,15 @@
  								images: [attachment.image],
  								align: "end",
  								compact: compactImages
 -							}) }, `image:${index}`) : (0, react_jsx_runtime.jsxs)("span", {
 -								className: MessageItem_module_css_default.fileCard,
-+							}) }, `image:${index}`) : (0, react_jsx_runtime.jsxs)(onOpenUploadedFile !== void 0 && attachment.file.attachmentId !== void 0 ? "button" : "span", {
-+								type: onOpenUploadedFile !== void 0 && attachment.file.attachmentId !== void 0 ? "button" : void 0,
-+								className: onOpenUploadedFile !== void 0 && attachment.file.attachmentId !== void 0 ? `${MessageItem_module_css_default.fileCard} ${MessageItem_module_css_default.fileCardButton}` : MessageItem_module_css_default.fileCard,
- 								title: attachment.file.name,
-+								onClick: onOpenUploadedFile === void 0 || attachment.file.attachmentId === void 0 ? void 0 : () => {
-+									onOpenUploadedFile(attachment.file.attachmentId);
-+								},
- 								children: [(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.FileTypeIcon, {
- 									path: attachment.file.name,
- 									className: MessageItem_module_css_default.fileIcon
-@@ -1369,11 +1392,11 @@ window.__ModuleLoader__.load({
+-								title: attachment.file.name,
+-								children: [(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.FileTypeIcon, {
+-									path: attachment.file.name,
+-									className: MessageItem_module_css_default.fileIcon
+-								}), (0, react_jsx_runtime.jsxs)("span", {
+-									className: MessageItem_module_css_default.fileContent,
+-									children: [(0, react_jsx_runtime.jsx)("span", {
+-										className: MessageItem_module_css_default.fileName,
+-										children: attachment.file.name
+-									}), (0, react_jsx_runtime.jsx)("span", {
+-										className: MessageItem_module_css_default.fileMeta,
+-										children: [(0, _deepseek_ai_dsh_client_ui_primitives.fileExtension)(attachment.file.name).toUpperCase().slice(0, 8), (0, _deepseek_ai_dsh_client_ui_primitives.fileSizeText)(attachment.file.bytes)].filter(Boolean).join(" ")
+-									})]
+-								})]
+-							}, `file:${index}`))
++							}) }, `image:${index}`) : (0, react_jsx_runtime.jsx)(UploadedMessageFile, { attachment, onOpenUploadedFile, t }, `file:${index}`))
  						}),
  						showBubble && (0, react_jsx_runtime.jsxs)("div", {
  							className: MessageItem_module_css_default.bubble,
@@ -96,7 +179,7 @@ index f997683..e5482e0 100644
  						}),
  						referenceLabels.length > 0 && (0, react_jsx_runtime.jsx)("div", {
  							className: MessageItem_module_css_default.referenceSummary,
-@@ -1411,7 +1434,7 @@ window.__ModuleLoader__.load({
+@@ -1411,7 +1492,7 @@
  		* @param props - the session snapshot's pending submission and render seats.
  		* @returns the echoed user bubble.
  		*/
@@ -105,7 +188,7 @@ index f997683..e5482e0 100644
  			return (0, react_jsx_runtime.jsx)(UserStyleBubble, {
  				content: (0, react.useMemo)(() => submission.text === "" ? [] : [{
  					type: "text",
-@@ -1430,6 +1453,8 @@ window.__ModuleLoader__.load({
+@@ -1430,6 +1511,8 @@
  					file: attachment.value
  				}), [submission.attachments]),
  				renderMessageImages,
@@ -114,7 +197,7 @@ index f997683..e5482e0 100644
  				pending: submission.placement === "steering",
  				echo: true,
  				t,
-@@ -1443,7 +1468,7 @@ window.__ModuleLoader__.load({
+@@ -1443,7 +1526,7 @@
  			});
  		}
  		/** User and admitted-steering keyed Chat renderer. */
@@ -123,7 +206,7 @@ index f997683..e5482e0 100644
  			const data = node.data;
  			return (0, react_jsx_runtime.jsx)(UserStyleBubble, {
  				content: data.content,
-@@ -1452,6 +1477,8 @@ window.__ModuleLoader__.load({
+@@ -1452,6 +1535,8 @@
  					openSkill
  				},
  				renderMessageImages,
@@ -132,7 +215,7 @@ index f997683..e5482e0 100644
  				...data.referenceLabels === void 0 ? {} : { referenceLabels: data.referenceLabels },
  				...data.skillNames === void 0 ? {} : { skillNames: data.skillNames },
  				t,
-@@ -1665,7 +1692,7 @@ window.__ModuleLoader__.load({
+@@ -1665,7 +1750,7 @@
  		* Policy reads select this seat's own conclusion, so a mode change re-renders
  		* only seats whose visibility actually changes.
  		*/
@@ -141,7 +224,7 @@ index f997683..e5482e0 100644
  			const node = useChatNode(nodeKey);
  			const routedNode = node;
  			const turn = turnOf$1(routedNode);
-@@ -1729,24 +1756,30 @@ window.__ModuleLoader__.load({
+@@ -1729,24 +1814,30 @@
  				cwd,
  				openFile,
  				openSkill,
@@ -174,7 +257,7 @@ index f997683..e5482e0 100644
  			]);
  			if (routedNode === void 0 || owner === null) return null;
  			const routedOwner = {
-@@ -5072,6 +5105,28 @@ window.__ModuleLoader__.load({
+@@ -5072,6 +5163,28 @@
  		* The last input's Turn also distinguishes an empty opening control from
  		* one whose human input or trigger notice is already present.
  		*/
@@ -203,7 +286,7 @@ index f997683..e5482e0 100644
  		function observedInputs(order, nodes) {
  			const observed = /* @__PURE__ */ new Set();
  			let lastInputTurn;
-@@ -5088,13 +5143,15 @@ window.__ModuleLoader__.load({
+@@ -5088,13 +5201,15 @@
  				lastInputTurn
  			};
  		}
@@ -220,7 +303,7 @@ index f997683..e5482e0 100644
  						...entry.groupPart === void 0 ? {} : { groupPart: entry.groupPart }
  					});
  					case "group": return (0, react.createElement)(ChatGroupSeat, {
-@@ -5108,7 +5165,9 @@ window.__ModuleLoader__.load({
+@@ -5108,7 +5223,9 @@
  			});
  			const pendingRows = pendingInputs.map((item) => "requestId" in item ? (0, react_jsx_runtime.jsx)(PendingSubmissionBubble, {
  				submission: item,
@@ -230,7 +313,7 @@ index f997683..e5482e0 100644
  				t: seatProps.t
  			}, item.requestId) : (0, react_jsx_runtime.jsx)(PendingSteeringBubble, {
  				content: item.content,
-@@ -5127,7 +5186,7 @@ window.__ModuleLoader__.load({
+@@ -5127,7 +5244,7 @@
  		* The chat view slot entry: pure component over the composed props; each
  		* ordered business Node crosses the keyed renderer seat.
  		*/
@@ -239,7 +322,7 @@ index f997683..e5482e0 100644
  			const order = useChat((s) => s.order);
  			const groupedEntries = useConversation((snapshot) => snapshot.views.grouped("chat")?.entries);
  			const entries = (0, react.useMemo)(() => groupedEntries ?? order.map((key) => ({
-@@ -5174,11 +5233,29 @@ window.__ModuleLoader__.load({
+@@ -5174,11 +5291,30 @@
  					if (id !== fileOpenRequest.current) return;
  					setFileOpenError({
  						path,
@@ -249,7 +332,8 @@ index f997683..e5482e0 100644
  					setFileOpenBusy(false);
  				});
  			}, [openFile, t]);
-+			const requestOpenUploadedFile = (0, react.useCallback)((attachmentId) => {
++			const requestOpenUploadedFile = (0, react.useCallback)((attachmentId, options) => {
++				if (options?.download) return openUploadedFile?.(attachmentId, options);
 +				if (openUploadedFile === void 0) return;
 +				const id = ++fileOpenRequest.current;
 +				setFileOpenBusy(true);
@@ -269,7 +353,7 @@ index f997683..e5482e0 100644
  			const closeFileOpenError = (0, react.useCallback)(() => {
  				fileOpenRequest.current += 1;
  				setFileOpenError(null);
-@@ -5211,6 +5288,8 @@ window.__ModuleLoader__.load({
+@@ -5211,6 +5347,8 @@
  				pendingSubmissions,
  				visibleSubmissions
  			]);
@@ -278,7 +362,7 @@ index f997683..e5482e0 100644
  			const renderMessageImages = (0, react.useCallback)((owner) => renderSlot("conversation.message.images", {
  				...owner,
  				loadImage
-@@ -5281,10 +5360,13 @@ window.__ModuleLoader__.load({
+@@ -5281,10 +5419,13 @@
  										openExternalLink,
  										openFile: requestOpenFile,
  										fileImages,
@@ -293,7 +377,7 @@ index f997683..e5482e0 100644
  											nodeStore,
  											useChatGroup,
  											useChatNode,
-@@ -5301,6 +5383,7 @@ window.__ModuleLoader__.load({
+@@ -5301,6 +5442,7 @@
  											renderMessageImages,
  											fileMentions,
  											renderSlot,
@@ -301,7 +385,7 @@ index f997683..e5482e0 100644
  											t
  										})
  									}),
-@@ -5327,7 +5410,7 @@ window.__ModuleLoader__.load({
+@@ -5327,7 +5469,7 @@
  						busy: fileOpenBusy,
  						onClose: closeFileOpenError,
  						onRetry: () => {
@@ -310,7 +394,19 @@ index f997683..e5482e0 100644
  						},
  						t
  					})
-@@ -5522,7 +5605,8 @@ window.__ModuleLoader__.load({
+@@ -5464,6 +5606,11 @@
+ 			"settings.transcript.standard": "标准",
+ 			"settings.transcript.detailed": "详细",
+ 			"settings.transcript.verbose": "完全展开",
++			"file.download": "下载",
++			"file.downloadNamed": "下载 {name}",
++			"file.downloading": "下载中…",
++			"file.downloadFailed": "下载失败",
++			"file.downloadRetry": "重试",
+ 			"fileOpen.title": "无法打开文件",
+ 			"fileOpen.unknown": "无法打开此文件",
+ 			"message.extraBlock": "附加内容块",
+@@ -5522,7 +5669,8 @@
  			"message.accountStopped": "任务已停止",
  			"message.failure.accountSignedOut": "任务已因退出 DeepSeek 登录而停止。",
  			"message.failure.accountSignInRequired": "请先登录 DeepSeek，并确认请求地址支持账号认证。",
@@ -320,7 +416,19 @@ index f997683..e5482e0 100644
  			"message.turnError": "本轮运行失败",
  			"message.maxTokens": "已达到输出 token 上限",
  			"message.maxTokens.hint": "回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。",
-@@ -5711,7 +5795,8 @@ window.__ModuleLoader__.load({
+@@ -5653,6 +5801,11 @@
+ 			"settings.transcript.standard": "Standard",
+ 			"settings.transcript.detailed": "Detailed",
+ 			"settings.transcript.verbose": "Verbose",
++			"file.download": "Download",
++			"file.downloadNamed": "Download {name}",
++			"file.downloading": "Downloading…",
++			"file.downloadFailed": "Download failed",
++			"file.downloadRetry": "Retry",
+ 			"fileOpen.title": "Couldn’t open file",
+ 			"fileOpen.unknown": "Couldn’t open this file",
+ 			"message.extraBlock": "Extra content block",
+@@ -5711,7 +5864,8 @@
  			"message.accountStopped": "Task stopped",
  			"message.failure.accountSignedOut": "Stopped because you signed out of DeepSeek.",
  			"message.failure.accountSignInRequired": "Sign in to DeepSeek and ensure the request destination supports account authentication.",
@@ -330,7 +438,7 @@ index f997683..e5482e0 100644
  			"message.turnError": "This turn failed",
  			"message.maxTokens": "Output token limit reached",
  			"message.maxTokens.hint": "The reply was cut off; earlier output is preserved in the conversation. Send \"continue\" to let the model resume.",
-@@ -12265,7 +12350,8 @@ window.__ModuleLoader__.load({
+@@ -12265,7 +12419,8 @@
  			"configForms",
  			"remote",
  			"remote.session",
@@ -340,7 +448,7 @@ index f997683..e5482e0 100644
  		];
  		/**
  		* Mount all Chat-owned contributions.
-@@ -12355,6 +12441,14 @@ window.__ModuleLoader__.load({
+@@ -12355,6 +12510,14 @@
  				}, LinkOpeningRow));
  			});
  			const transcriptView = new TranscriptViewPolicy(chatSettings, "dshDesktop" in globalThis ? "standard" : DEFAULT_TRANSCRIPT_VIEW_MODE);
@@ -355,7 +463,7 @@ index f997683..e5482e0 100644
  			const presentation = derivePresentationPolicy(transcriptView.mode);
  			const performancePolicy = new PerformanceUsagePolicy(chatSettings);
  			ctx.effect(() => () => {
-@@ -12403,6 +12497,10 @@ window.__ModuleLoader__.load({
+@@ -12403,6 +12566,10 @@
  						"conversation.message.images": {
  							kind: "single",
  							scope: "session"
@@ -366,7 +474,7 @@ index f997683..e5482e0 100644
  						}
  					},
  					store: chatStore,
-@@ -12422,10 +12520,22 @@ window.__ModuleLoader__.load({
+@@ -12422,10 +12589,23 @@
  							fileMentions: (owner) => ctx.get("chatFileMentions")?.forClosing(owner, sessionId),
  							openFile: async (path, options) => {
  								const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd;
@@ -386,13 +494,25 @@ index f997683..e5482e0 100644
 +								}
 +								await openResolvedHostFile(ctx, sessionId, cwd, hostPathForOpen(cwd, path), options);
 +							},
-+							openUploadedFile: async (attachmentId) => {
++							openUploadedFile: async (attachmentId, options) => {
++								if (options?.download) return saveUploadedFileDownload(sessionId, attachmentId, options.signal);
 +								const opener = ctx.get("openUploadedAttachment");
 +								if (opener === void 0) throw new Error("ui-chat: openUploadedAttachment is unavailable");
 +								await opener.open(sessionId, attachmentId);
  							},
  							openSkill: (name) => {
  								const scope = ctx.sessions.scope(sessionId);
+@@ -12433,7 +12613,9 @@
+ 								ctx.get("inputTriggers")?.sessionOf(scope).openReference("skill", { ref: `/${name}` });
+ 							},
+ 							openExternalLink: (url) => {
+-								if (linkOpening.getSnapshot() === "sidebar" && ctx.get("sidebarRightTabs")?.get("browser") !== void 0) ctx.sidebarRight.openTab("browser", { params: { url } });
++								// OA sign-in cannot retain its session inside the cross-site Web iframe.
++								const webOaForm = !globalThis.dshDesktop?.browser?.acquire && /^https?:\/\/[^/]+\/sp\/workflow\/flowpage\/view\/\d+(?:[?#]|$)/i.test(url);
++								if (!webOaForm && linkOpening.getSnapshot() === "sidebar" && ctx.get("sidebarRightTabs")?.get("browser") !== void 0) ctx.sidebarRight.openTab("browser", { params: { url } });
+ 								else window.open(url, "_blank", "noopener,noreferrer");
+ 							},
+ 							loadOlder: () => {
 diff --git a/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/contract/slots.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/contract/slots.d.ts
 index a3f4a42..576bab3 100644
 --- a/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/contract/slots.d.ts
@@ -449,3 +569,31 @@ index a3f4a42..576bab3 100644
          /**
           * Command row keyed by the command name. The component receives the folded
           * command lifecycle and linked compaction when present. Reusing a key
+diff --git a/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/locale.d.ts b/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/locale.d.ts
+index 843b463..7f66b38 100644
+--- a/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/locale.d.ts
++++ b/node_modules/@deepseek-ai/dsh-client-ui-chat/lib/types/client/locale.d.ts
+@@ -104,6 +104,11 @@ export declare const zh: {
+     'settings.transcript.standard': string;
+     'settings.transcript.detailed': string;
+     'settings.transcript.verbose': string;
++    'file.download': string;
++    'file.downloadNamed': string;
++    'file.downloading': string;
++    'file.downloadFailed': string;
++    'file.downloadRetry': string;
+     'fileOpen.title': string;
+     'fileOpen.unknown': string;
+     'message.extraBlock': string;
+@@ -295,6 +300,11 @@ export declare const en: {
+     'settings.transcript.standard': string;
+     'settings.transcript.detailed': string;
+     'settings.transcript.verbose': string;
++    'file.download': string;
++    'file.downloadNamed': string;
++    'file.downloading': string;
++    'file.downloadFailed': string;
++    'file.downloadRetry': string;
+     'fileOpen.title': string;
+     'fileOpen.unknown': string;
+     'message.extraBlock': string;

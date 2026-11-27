@@ -7,6 +7,7 @@ const prefix = '/papi/openapi'
 const paths = {
   authorize: ['GET', '/oauth2/authorize'],
   token: ['POST', '/oauth2/access_token'],
+  org: ['POST', '/api/hrm/restful/queryOrg'],
   person: ['POST', '/api/hrm/restful/queryEmployee'],
   mine: ['POST', '/api/workflow/list/paService/v1/getMyWorkflowRequestList'],
   todo: ['POST', '/api/workflow/list/paService/v1/getToDoWorkflowRequestList'],
@@ -34,7 +35,8 @@ async function readBody(request) {
   if (!size) return {}
   if (request.headers['content-type']?.startsWith('multipart/form-data;')) {
     const text = Buffer.concat(chunks).toString('utf8')
-    return { access_token: /name="access_token"\r\n\r\n([^\r]+)/u.exec(text)?.[1], contentTypeOfd: text.includes('Content-Type: application/ofd'), nameOfd: /filename="[^"]+\.ofd"/u.test(text), userid: /name="userid"\r\n\r\n([^\r]+)/u.exec(text)?.[1], multipart: true }
+    return { access_token: /name="access_token"\r\n\r\n([^\r]+)/u.exec(text)?.[1], supportTxt: text.includes('filename="support.txt"') && text.includes('Content-Type: text/plain') &&
+      text.includes('E10 ordinary support'), contentTypeOfd: text.includes('Content-Type: application/ofd'), nameOfd: /filename="[^"]+\.ofd"/u.test(text), userid: /name="userid"\r\n\r\n([^\r]+)/u.exec(text)?.[1], multipart: true }
   }
   // Preserve decimal OA identifiers above JavaScript's safe integer range.
   return JSON.parse(Buffer.concat(chunks).toString('utf8'), (_key, value, context) => (
@@ -100,10 +102,14 @@ export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
       if (route === 'invoiceGet') return send(200, receipt({ infos: gateway.admitted ? [{ ret: { ret: '0' }, info }] : [] }))
     }
     if ((route === 'formInfo' ? body.access_token : url.searchParams.get('access_token')) !== access) return send(401)
+    if (route === 'org' && dynamic?.organization) {
+      const id = String(body.ids?.[0]); const row = dynamic.organization.find(x => x.id === id)
+      return send(200, {message:{errcode:0}, data:{current:1,pageSize:2,total:row ? 1 : 0,data:row ? [row] : []}})
+    }
     if (route === 'person') {
       const matched = operator === operatorId || body.nameLikeList?.includes(operatorName)
       const current = Number(body.current ?? 1)
-      const rows = matched && current === 1 ? [{ id: operatorId, user_id: '99', username: operatorName }] : []
+      const rows = matched && current === 1 ? [{ id: operatorId, user_id: '99', username: operatorName, ...(dynamic?.organization ? { department: '61' } : {}) }] : []
       return send(200, { errcode: 0, data: { current, pageSize: Number(body.pageSize ?? 100), total: matched ? 1 : 0, data: rows } })
     }
     if (operator !== operatorId) return send(403)
@@ -116,6 +122,8 @@ export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
         mainFieldList: fields.filter(field => field.subFormId === '-1'),
         detailFieldList: fields.filter(field => field.subFormId !== '-1').map(field => ({ ...field, detail: true, detailTableId: field.subFormId })) })
     }
+    if (travelDraft && route === 'upload' && body.multipart && body.supportTxt)
+      return send(200, { errcode: 0, data: { fileid: 'TXT_SUPPORT', name: 'support.txt', extName: 'txt' } })
     if (travelDraft && route === 'upload' && body.multipart && body.contentTypeOfd && body.nameOfd)
       return send(200, { errcode: 0, data: { fileid: 'OFD_SUPPORT', name: 'support.ofd', extName: 'ofd' } })
     if (dynamic) {

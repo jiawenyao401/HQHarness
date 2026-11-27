@@ -13,6 +13,10 @@
     surfaceContext: true
     desktopSurface: false
     trustedHosts: !!js (process.env.HQHARNESS_WEB_TRUSTED_HOSTS ?? '').split(',').filter(Boolean)
+# A headless container has no desktop Documents provider. Use its persistent workspace mount.
+- id: workspace-controller
+  config:
+    documentsDirectory: /workspace
 - id: system-prompt
   config:
     harnessIdentity: >-
@@ -71,9 +75,16 @@
 - id: ui-brand-official
   disabled: true
 - insert:
+    - id: dsh-expert-skills
+      name: file:///app/packages/dsh-expert-skills/index.js
     - id: dsh-desktop-client-ui
       name: file:///app/packages/dsh-desktop-client-ui/index.js
 
 # OA forms open in the existing in-app Sidebar Browser on both surfaces.
 - id: ui-sidebar-browser
   disabled: false
+
+# Business skills are independent of the expert card UI.
+- insert:
+    - id: dsh-expert-workflows
+      name: file:///app/packages/dsh-expert-workflows/index.js

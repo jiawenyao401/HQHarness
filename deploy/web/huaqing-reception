@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run against the instance's existing OA profile when DSH starts a clean shell.
+set -eu
+export HUAQING_CONFIG_HOME="${HUAQING_CONFIG_HOME:-/data/oa}"
+export HUAQING_STATE_HOME="${HUAQING_STATE_HOME:-$HUAQING_CONFIG_HOME/state}"
+export HUAQING_CREDENTIAL_STORE="${HUAQING_CREDENTIAL_STORE:-encrypted-file}"
+if [ -z "${HUAQING_CREDENTIAL_MASTER_KEY_FILE:-}" ]; then
+  if [ -r /run/secrets/oa-master-key ]; then
+    HUAQING_CREDENTIAL_MASTER_KEY_FILE=/run/secrets/oa-master-key
+  else
+    HUAQING_CREDENTIAL_MASTER_KEY_FILE="$HUAQING_CONFIG_HOME/oa-master-key"
+  fi
+fi
+export HUAQING_CREDENTIAL_MASTER_KEY_FILE
+exec /usr/local/bin/node /app/.build/huaqing-cli-reception/dist/cli.js "$@"

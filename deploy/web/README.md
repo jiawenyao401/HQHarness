@@ -19,3 +19,5 @@ OA 初次配置后，在容器内执行 CLI 的 `auth login --provider oa --prof
 部署升级保留 data、workspace 和 secrets；`docker compose down` 只停止本服务，不使用 `down -v` 或清理其他容器。需要回滚时保留旧镜像摘要并切回旧镜像。
 
 Node 基础镜像按摘要固定，BASE_IMAGE 可指向持有同一镜像的内网标签。构建通过现有锁文件安装依赖，npm 镜像可由 NPM_REGISTRY 参数指定；CLI 使用同一份不可变 vendor 包及已记录的兼容层，在 Node 中准备，无需下载 Electron。
+
+现有测试账号统一升级使用 [`test_fleet.py`](test_fleet.py)，以武文斌为应用模板，保留每人的状态和身份。日常预检、候选镜像、全员部署及回退命令见 [`test-fleet.md`](test-fleet.md)，固定清单见 [`test-fleet.inventory.json`](test-fleet.inventory.json)。后续测试同步通过该脚本执行，不再逐账号临时拼接部署命令。

@@ -1,0 +1,173 @@
+{
+  "source": "xasp/skill",
+  "files": [
+    {
+      "source": "skill/investment/project-assessment/SKILL.md",
+      "sha256": "4d30ecbff62d29e92761a9da831dea16fa5670cec9b05afe77466cc41338c8e7"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/claim-verification.md",
+      "sha256": "b21e13f7ec0c7f799ea5a5f20b3d35f990abe1d50d0eb611232c21d195f5ef18"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/compliance-gates.md",
+      "sha256": "5df554bd63d2b2fcf22f5277db757c5a53274d4639d34c3fde028cdb5c21710f"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/business-assessment.md",
+      "sha256": "c7360b433a45b539194b1f1de67b4ff67c42811950eedcc1edd14f6a6a1c8a3d"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc-mcp-rules.md",
+      "sha256": "56b40dcb1a30fbb8db365162d1ec3451bbe209499cc7f35aa6295b666e47bdfd"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc-cli-rules.md",
+      "sha256": "6aa417b191a1bc5bcd53f6024b9cfbd18ca3129802f235be4186c4052fb6da5f"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/industry-competition.md",
+      "sha256": "e211fbcc33e427d58cf07204326d7cf87547c22ac1fcb62706d53f6649676245"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/report-template.md",
+      "sha256": "973a11b03f6e80938d51eec165baf7e7f8963ed62a0786406a351d10b7d77dd5"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/industry-ai.md",
+      "sha256": "619269f7fc1856b567ad383fa674470feaec0628fc15cfa56a8638f6bd866e08"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/research-depth.md",
+      "sha256": "a376a723201c693fbc78dbe2bc1a62c6a4678e042bc09dd2b7d77d0f04cb7004"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/report-typography.md",
+      "sha256": "90736015754c5077d3908a75856268d35489ad9bdf22318ab5fffa91e48a960d"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc-integration.md",
+      "sha256": "c821eca5e97f700b021afdbfd58e00615a9a521613b88188dda15e22c18929c5"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/evidence-policy.md",
+      "sha256": "06887db851c98b779efb9433ebd4969139ccd2e159a3f791b8a0b6adbaec69fb"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc/history-evolution-qcc/SKILL.md",
+      "sha256": "1a63b647888a0b0335b532045ed690cacfcb6dea69044babafbde3cfb7a4ea42"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc/strip-profile-qcc/SKILL.md",
+      "sha256": "eab3d21177709b9650a8d8cdb468866dd7daf5d99769db71d0113c2f41c453be"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc/compliance-screening-qcc/SKILL.md",
+      "sha256": "014a6c7069d11f057785e34bc033da1a4c3f6cb1c26277fac647bab474a57bb8"
+    },
+    {
+      "source": "skill/investment/project-assessment/references/qcc/ic-memo-qcc/SKILL.md",
+      "sha256": "38f956c653b5f5edd6e51eaa6b9cc5f1af8e8dce4592dde6a6c8bc91aa6ca61a"
+    },
+    {
+      "source": "skill/investment/project-assessment/agents/openai.yaml",
+      "sha256": "64b8b83fc5388f66fb11022ff5b4743845f42ee84bad280d533c2eff6e2ee250"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/capture_evidence.py",
+      "sha256": "f5edc3eca5cb2e597442e7e2c4bfd441f5116ab4870f59bfda7bb98ce3c23f44"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/_runtime_dependencies.py",
+      "sha256": "d6c60052c3babefeeb3110d7c85ddc9ebcbe8a48f988226efc909ce99284fe61"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/evidence_index.py",
+      "sha256": "2f2da08219a14580a1cfb1b9445dc97ef71e9b65f66970916542f3fb9f6f4f56"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/report_typography.py",
+      "sha256": "6558c28e2758d165b38a8272965ae4896134c1ada21ff1051ddd2e8a7a617884"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/__init__.py",
+      "sha256": "b0e5127d5eaa60a22d73f6c18d834c047e8f254126c1e962cdac7368fa3823e3"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/render_report.py",
+      "sha256": "66fe69f0db4a0303ea4662107376ed4e82715b6ad16f26f53f41c4f72fe41531"
+    },
+    {
+      "source": "skill/investment/project-assessment/scripts/render_equity_tree.py",
+      "sha256": "0e0a23d14d4633403eb14ec1d7dbafbad65d1ce320b68bfc17543d65f6daa4ac"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/SKILL.md",
+      "sha256": "bdd8e8813db24671a4625b1faaeded2fe7a9b6b7b9a28bd601739676a75d7b2f"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/references/multi-file-review.md",
+      "sha256": "29d907a067386f64af451cada86df176927447446e6de00c5df0a5d7f5d81711"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/references/annotation-manifest.md",
+      "sha256": "bc5319fa2813a763bb4625eba8aa9097168a94a2ad80ff5eee9c0e0d93bc04d8"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/references/ragflow-api.md",
+      "sha256": "d2e77ce067bd9c8fe0dd59c1ea53bc9ab16a9feb5a3bb840ee4368f44e420fdd"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/agents/openai.yaml",
+      "sha256": "6abac84b724ac2200040454b30ef68d52fd68a01c9b6fe1db24af43c9a792275"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/scripts/retrieve-legal-clauses.sh",
+      "sha256": "85d36ac75eb25d4c44ecae9c641cb8a50705db16a2c786fa17dcb9cbfc263d13"
+    },
+    {
+      "source": "skill/investment/investment-contract-review/scripts/annotate-contract-docx.py",
+      "sha256": "0ae205a311b00602d632d66a8f0a8354ea361bd4f56fa8490097c8a974bd882a"
+    },
+    {
+      "source": "skill/investment/document-drafting/SKILL.md",
+      "sha256": "28cc3341114dc181551fcf42bd93b2eabaaf88e7ef3f4f7cfedb5320fd692437"
+    },
+    {
+      "source": "skill/investment/document-drafting/references/template_catalog.json",
+      "sha256": "5dc606ac65ee7569b5411fd98b2055388352e4552e65a1a5703c4802af90c372"
+    },
+    {
+      "source": "skill/investment/document-drafting/agents/openai.yaml",
+      "sha256": "d3ae50f3502560341039cb461ab9aeeef692c3715d88202eff65ebbc6228c673"
+    },
+    {
+      "source": "skill/investment/document-drafting/scripts/validate_template.py",
+      "sha256": "09bd896a360ea4fafec06d484e8aae6413d6bb8362576abe39018b0addc11b0e"
+    },
+    {
+      "source": "skill/investment/document-drafting/scripts/ooxml_writer.py",
+      "sha256": "6d6aef2fe0c980f28d50d305e165f5f45fd3c4da8704f73440375281d6f21dd8"
+    },
+    {
+      "source": "skill/investment/document-drafting/scripts/template_contract.py",
+      "sha256": "0e628170e679ffa67530d7037a040683f0042a9fdf4ca4e2dc6b8ca67fa2382e"
+    },
+    {
+      "source": "skill/investment/document-drafting/scripts/completion_check.py",
+      "sha256": "b1db3f61b39849ed8786286785a7ea3f62a99658fcf8d1fb7045964768382bda"
+    },
+    {
+      "source": "skill/investment/document-drafting/scripts/template_fill_tool.py",
+      "sha256": "abfab4da0b4f626efe9863672d0d5e258f80863ff6ce1cdd999174eef0e38aa6"
+    },
+    {
+      "source": "skill/investment/document-drafting/scripts/build_draft_docx.py",
+      "sha256": "cd3e24979b25a75d9c083eef793cc9f89e892a18b7880077b70a8d7aa916a59b"
+    },
+    {
+      "source": "skill/investment/document-drafting/templates/project-template.docx",
+      "sha256": "7a5a44841a56b3397ca0a92bdf5c76133152948024636481288c96f13ce132ac"
+    }
+  ]
+}
