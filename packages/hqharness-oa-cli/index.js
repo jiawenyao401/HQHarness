@@ -321,6 +321,10 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
             part.attachment && attachments?.fileHostPath?.(part.attachment) === args.paymentFile))
         } finally { await handle.close() }
       }
+      const splitPayment = ['oa.expense.payment.fill', 'oa.expense.home.fill'].includes(operation) && Array.isArray(input.payments)
+      const homePaymentOnly = operation === 'oa.expense.home.fill' &&
+        Boolean(input.payment || input.payments || input.sourceRequestId || input.paymentFromHistory) &&
+        !input.rows && !input.finance
       if (operation === 'oa.expense.payment.fill' && args.rememberPayment !== false &&
           input.payment && typeof input.payment.account === 'string' && typeof input.payment.bank === 'string' &&
           typeof input.payment.payee === 'string' && (privatePayment ||
@@ -420,6 +424,17 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         return { error: { code: 'HUAQING_OA_TRANSPORT_SEGMENTS_REQUIRED', retryable: false,
           message: '交通票请用 perSegment 按真实票号填写各段起止。停留只填已核实的日期和补贴；缺少真实行程时用 invoiceFacts 保存逐票金额、日期和用途。' } }
       }
+      if (homePaymentOnly && splitPayment && !dryRun) {
+        const inspection = await runOperation({ ...common, operation: 'oa.expense.inspect',
+          input: { targetRequestId: input.targetRequestId, expenseType: 'home-travel', includeFillStatus: true } })
+        if (!inspection.envelope?.ok) return inspection
+        const draft = inspection.envelope.data
+        if (draft?.targetRequestId === input.targetRequestId && draft.revision === input.expectedRevision &&
+            draft.fillStatus?.recordedTotalAmount === null) {
+          return { error: { code: 'OA_EXPENSE_PAYMENT_TOTAL_UNVERIFIED', retryable: false,
+            message: '原单的报销总额尚未核定。保留本次账户资料，先核对本人行程及费用、补齐总额，再一次写入全部收款行。不要用其他人的票款分摊。' } }
+        }
+      }
       let poolNumbers = []
       const effectiveOperation = RECOVERY.has(operation) && operation !== 'operations.status' ? command.id === operation ? expenseOperation : command.id : operation
       const createsTravel = effectiveOperation === 'oa.expense.draft' || (reimbursementTask && !homeTask && effectiveOperation === 'oa.workflow.draft.create')
@@ -508,7 +523,7 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         })
         return report && ambiguous.size ? { ...report, ambiguousOriginals: [...ambiguous] } : report
       }
-      if (!dryRun && (ordinaryFill || homeFill || directHomeInvoice && hasOriginals)) {
+      if (!dryRun && (ordinaryFill || homeFill && !homePaymentOnly || directHomeInvoice && hasOriginals)) {
         invoiceUploads = await uploadProvided(input.targetRequestId, input.invoices ?? [], ordinaryFill && !homeTask)
         if (invoiceUploads?.preflightFailure) return invoiceUploads.preflightFailure
         if (ordinaryFill && !homeTask) {
@@ -528,6 +543,10 @@ function oaTool(ctx, { catalog, runOperation: dispatch, cliPath, skillRoot }) {
         ? await uploadIntoForm({ input, prepared: preparedAttachment, uploadExecutionId: attachmentSpec.uploadExecutionId, key: execution.idempotencyKey,
           run: (op, fields, mode) => runOperation({ ...common, operation: op, input: fields, ...(mode ? { execution: mode } : {}) }) })
         : await runOperation({ ...common, operation, input, execution })
+      if (dryRun && splitPayment && executionResult.envelope?.ok) {
+        executionResult = { ...executionResult, paymentValidation: 'input-only',
+          guidance: '离线预检只校验输入格式。户名、原单核定总额及各账户分摊仍须核对；仅在保存并独立回读后报告成功。' }
+      }
       if (executionResult.formAttachment?.attached) {
         const link = await withWorkflowLink({ issue: null, envelope: { ok: true, data: { requestId: executionResult.formAttachment.requestId } } },
           { operation: 'oa.workflow.form.context', profile, readProfile: () => runOperation({ ...common, operation: 'profile.show', input: { name: profile } }) })

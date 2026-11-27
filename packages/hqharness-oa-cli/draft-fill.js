@@ -65,7 +65,7 @@ export async function createDraftFill(root) {
       input.invoices.some(invoice => !calendar(invoice.date) || invoiceDescription(invoice).length > 100) ||
       payments.some(payment => payment.payee.trim().length === 0 || cents(payment.amount) <= 0n) ||
       (payments.length > 0 && payments.reduce((sum, payment) => sum + cents(payment.amount), 0n) !== cents(input.expectedTotal)) ||
-      new Set(payments.map(payment => hashWriteInput([payment.payee, payment.bank, payment.account]))).size !== payments.length) invalid()
+      new Set(payments.map(payment => payment.account.replace(/[ -]/gu, ''))).size !== payments.length) invalid()
     return input
   }
   function invoiceDescription(invoice) { return `${invoice.description}；票号${invoice.number}；购买方${invoice.buyer}；待关联` }
@@ -223,10 +223,6 @@ export async function createDraftFill(root) {
     })
     if (input.travelerId !== operator.operatorId) invalid('OA_EXPENSE_SELF_REQUIRED')
     const current = await read(client, operator, input, !after)
-    if (input.payments?.length) {
-      const { verifyPaymentOwner } = await load('compat/oa-expense/payment-split.js')
-      await verifyPaymentOwner(client, input.travelerId, input.payments)
-    }
     const travelers = current.rows.filter(row => row.fieldId === mapping.traveler.fieldId).flatMap(row => row.dataOptions.map(option => option.optionId))
     if (!travelers.length || travelers.some(id => id !== input.travelerId) ||
       current.rows.some(row => row.fieldId === mapping.invoice.fieldId && row.dataOptions.length)) invalid('OA_DRAFT_FILL_TARGET_CONFLICT')

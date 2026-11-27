@@ -117,3 +117,39 @@ it('creates a timestamp-suffixed travel draft without configuration and requires
   expect(f.dynamic.creates).toHaveLength(1)
   expect(await readFile(f.oa.configPath, 'utf8')).toBe(f.config)
 })
+
+it('saves different named payees on one reconciled home draft and preserves its traveler', async () => {
+  const f = await fixture()
+  f.dynamic.workflows[0].id = (await load('dist/compat/oa-expense/home-expense-form.js')).homeExpenseWorkflowId
+  const created = ok(await f.call('oa.expense.home.draft', f.input, { confirm: true, idempotencyKey: 'split-base' }))
+  const targetRequestId = created.requestId
+  const fields = homeExpenseFieldMappings
+  const draft = f.dynamic.creates[0]
+  for (const [field, index, amount] of [[fields.rowTotal, 1, '7.00'], [fields.rowTotal, 2, '5.00'], [fields.totalAmount, null, '12.00']]) {
+    const existing = draft.rows.find(r => r.fieldId === field.fieldId && Number(r.dataIndex ?? 0) === (index ?? 0))
+    if (existing) existing.content = amount
+    else draft.rows.push({ fieldId: field.fieldId, subFormId: field.subFormId, dataIndex: index, content: amount, dataOptions: [] })
+  }
+  const inspect = async () => ok(await f.call('oa.expense.inspect', { targetRequestId, expenseType: 'home-travel', includeFillStatus: true }))
+  const before = await inspect()
+  const payments = [
+    { payee: '测试甲', bank: '验收银行', account: '000011111111', amount: '8.00' },
+    { payee: '测试乙', bank: '验收银行', account: '000022222222', amount: '4.00' }
+  ]
+  const input = { targetRequestId, expectedRevision: before.revision, payments }
+  const wrong = await f.call('oa.expense.home.fill', { ...input, payments: [payments[0], { ...payments[1], amount: '3.99' }] },
+    { confirm: true, idempotencyKey: 'split-cent' })
+  expect(wrong.envelope?.error?.code).toBe('OA_EXPENSE_PAYMENT_SPLIT_CONFLICT')
+  expect(f.dynamic.saves).toHaveLength(0)
+  const saved = ok(await f.call('oa.expense.home.fill', input, { confirm: true, idempotencyKey: 'split-confirmed' }))
+  expect(saved.readback).toBe('live')
+  expect((await inspect()).revision).toBe(saved.revision)
+  for (const [i, payment] of payments.entries()) {
+    for (const [name, value] of Object.entries(payment)) {
+      const field = fields[name === 'amount' ? 'paymentAmount' : name]
+      expect(draft.rows.find(r => r.fieldId === field.fieldId && Number(r.dataIndex) === i + 1)?.content).toBe(value)
+    }
+  }
+  const travelers = draft.rows.filter(r => r.fieldId === fields.reimbursee.fieldId)
+  expect(travelers.map(r => r.dataOptions[0].optionId)).toEqual([f.oa.operatorId, f.oa.operatorId])
+})

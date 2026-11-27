@@ -86,6 +86,10 @@ it('saves via the actual CLI process, independently reads all fields, preserves 
   draft.afterSave = () => {
     for (const row of draft.rows) if (row.fieldId === mapping.traveler.fieldId) row.dataOptions = row.dataOptions.map(option => ({ ...option, type: null }))
   }
+  input.payments = [
+    { payee: 'Synthetic Payee A', bank: 'Synthetic Bank', account: '11111111', amount: '120.00' },
+    { payee: 'Synthetic Payee B', bank: 'Synthetic Bank', account: '22222222', amount: '220.00' }
+  ]
   const execution = { confirm: true, idempotencyKey: 'synthetic-complete-draft' }
   const saved = await call('oa.expense.draft.fill', input, execution)
   expect(saved.envelope?.ok, JSON.stringify(saved)).toBe(true)
@@ -93,6 +97,7 @@ it('saves via the actual CLI process, independently reads all fields, preserves 
   expect(draft.saves).toHaveLength(1)
   expect(draft.rows.find(row => row.fieldId === mapping.attachments.fieldId).dataOptions).toEqual([{ optionId: 'SYNTHETIC_SUPPORT' }])
   expect(draft.rows.find(row => row.fieldId === mapping.reason.fieldId).content).toBe('Original purpose')
+  expect(draft.rows.filter(row => row.fieldId === mapping.payee.fieldId).map(row => row.content)).toEqual(['Synthetic Payee A', 'Synthetic Payee B'])
   const cached = await call('oa.expense.draft.fill', input, execution)
   expect(cached.envelope?.data.readback, JSON.stringify(cached)).toBe('cached')
   expect(draft.saves).toHaveLength(1)

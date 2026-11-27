@@ -161,9 +161,9 @@ export async function createHuaqingOaFixture(directory, travelDraft, dynamic) {
         if (route === 'save') {
           dynamic.saves.push(body)
           for (const update of body.formData.dataDetails) {
-            const existing = draft.rows.find(row => row.fieldId === update.fieldId)
+            const existing = draft.rows.find(row => row.fieldId === update.fieldId && String(row.dataIndex ?? '') === String(update.dataIndex ?? ''))
             if (existing) Object.assign(existing, update)
-            else draft.rows.push({ ...update, subFormId: '-1', dataOptions: [] })
+            else draft.rows.push({ ...update, subFormId: draft.flow.fields.find(f => f.id === update.fieldId)?.subFormId ?? '-1', dataOptions: update.dataOptions ?? [] })
           }
           return send(200, { errcode: 0 })
         }

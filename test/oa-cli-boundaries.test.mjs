@@ -28,6 +28,12 @@ async function fixture(outcome = 'allowed-once', mode = 'workspace-write') {
       let uploads = 0
       let saves = 0
       export function runOperation({ operation, input, profile, execution, env }) {
+        if (input.targetRequestId === '777') {
+          if (operation === 'oa.expense.inspect') return { envelope: { ok: true, data: { targetRequestId: '777',
+            revision: 'a'.repeat(64), fillStatus: { recordedTotalAmount: null } } } }
+          if (!execution?.dryRun) throw Error('An unverified split must not write or upload')
+          return { envelope: { ok: true, data: { dryRun: true, draftSaved: false } } }
+        }
         if (operation === 'oa.city.search') return { envelope: { ok: true, data: { items: input.query === '保定市' ? [{cityName: '保定市'}] : [] } } }
         if (operation === 'auth.logout') { auth = 'logged-out'; return { envelope: { ok: true } } }
         if (operation === 'auth.status') return { envelope: { ok: true, data: { status: auth } } }
@@ -447,4 +453,17 @@ it.each(['oa.expense.payment.fill', 'oa.expense.home.fill'])('passes the whole p
   const result = await tools.get().execute(args, exec)
   expect(result.input.payments).toEqual(payments)
   await expect(tools.get().execute({...args, input:{...args.input, paymentFromHistory:true}}, exec)).rejects.toThrow()
+})
+
+
+it('distinguishes split payment input checks from an unset home draft total for different payees', async () => {
+  const { call } = await fixture()
+  const payments = ['12345678', '87654321'].map(account => ({ payee: '测试', bank: '测试银行', account, amount: '1.00' }))
+  payments[1].payee = '另一户名'
+  const input = { targetRequestId: '777', expectedRevision: 'a'.repeat(64), payments }
+  expect(await call('oa.expense.home.fill', input, { dryRun: true })).toMatchObject({ paymentValidation: 'input-only' })
+  expect(await call('oa.expense.home.fill', input, { confirm: true, idempotencyKey: 'no-total' })).toMatchObject({
+    error: { code: 'OA_EXPENSE_PAYMENT_TOTAL_UNVERIFIED' }
+  })
+
 })

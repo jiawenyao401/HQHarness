@@ -31,7 +31,8 @@ const timeGuide = '缺日期取办理当地当天；缺小时以中午 12 时为
 const homeGuide = '先清点全批铁路原票的发到站。无雄安站或白洋淀站时，原票正常上传，按同车次、对应标准席别、同方向的雄安或白洋淀区间截图核价。缺截图按原票面暂填并提醒补截图、修改实报。席别超标的各类原票也照常上传；经济舱、非旅游船三等舱、铁路硬席和二等座按标准核算。核定值写入 claimedAmount 或 ticket.amount；票面总额保留。测试或待补状态写入原草稿备注。'
 export async function installTicketRules(root) {
   const policy = JSON.parse(await readFile(new URL('./reimbursement-policy-runtime.json', import.meta.url), 'utf8'))
-  await applyDeltas(root, './nkqt-owner-runtime.json', policy)
+  const explicit = JSON.parse(await readFile(new URL('./explicit-payees-runtime.json', import.meta.url), 'utf8'))
+  await applyDeltas(root, './nkqt-owner-runtime.json', [...policy, ...explicit])
   for (const tree of ['skills','oa-skills']) for (const [name, ref, guide] of [
     ['oa-workflow-commuting-expense-reimbursement','home-travel.md',homeGuide],
     ['oa-workflow-travel-expense-reimbursement','travel.md',timeGuide]
@@ -44,14 +45,15 @@ export async function installTicketRules(root) {
         if (tree === 'oa-skills' && error.code === 'ENOENT') continue
         throw error
       }
-      let updated = source.replaceAll('可填不同户名','每行户名均须与本单唯一报销人的 OA 实名完全一致')
+      let updated = source.replaceAll('每行户名均须与本单唯一报销人的 OA 实名完全一致', '可填不同户名，按本次确认的真实户名与账号逐行填写')
         .replaceAll('要求按二等座但缺少对应实报数额时，保留待补。','缺对应截图时按票面暂填并提醒修改。')
       if (!path.endsWith('travel-payment.md') && !updated.includes(guide)) updated = updated.trimEnd() + '\n\n' + guide + '\n'
       if (updated !== source) await writeFile(file,updated)
     }
   }
   await writeFile(join(root, 'dist/compat/oa-expense/reimbursement-policy.js'), await readFile(new URL('./reimbursement-policy.js', import.meta.url)))
-  await applyDeltas(root, './reimbursement-policy-runtime.json')
+  await applyDeltas(root, './reimbursement-policy-runtime.json', explicit)
+  await applyDeltas(root, './explicit-payees-runtime.json')
   for (const tree of ['skills', 'oa-skills']) {
     for (const [name, guide] of [['oa-workflow-commuting-expense-reimbursement', 'home'], ['oa-workflow-travel-expense-reimbursement', 'travel']]) {
       const top = join(root, tree, name, 'SKILL.md')
@@ -75,9 +77,10 @@ export async function installTicketRules(root) {
 export async function installSplitPayments(root) {
   const final = JSON.parse(await readFile(new URL('./nkqt-owner-runtime.json', import.meta.url), 'utf8'))
   const policy = JSON.parse(await readFile(new URL('./reimbursement-policy-runtime.json', import.meta.url), 'utf8'))
-  await applyDeltas(root, './e10-split-runtime.json', [...final, ...policy])
+  const explicit = JSON.parse(await readFile(new URL('./explicit-payees-runtime.json', import.meta.url), 'utf8'))
+  await applyDeltas(root, './e10-split-runtime.json', [...final, ...policy, ...explicit])
   // The desktop exports its own closure on fresh installs. Existing exports are updated in place.
-  const guidance = '一张单据保留一名报销人。多个收款账户按本次确认的分摊一次传入 `payments`，每行包含 `payee`、`bank`、`account`、`amount`。账号保留为字符串，金额用两位小数，逐行大于零，总和等于本单已核实的报销合计。每行户名均须与本单唯一报销人的 OA 实名完全一致，同一账号仅列一次；单次最多 20 行。已有付款行一并列入本次完整分摊。沿同一单号和最新修订保存并回读，通过后只报告行数、合计与状态。'
+  const guidance = '一张单据保留一名报销人。多个收款账户按本次确认的分摊一次传入 `payments`，每行包含 `payee`、`bank`、`account`、`amount`。账号保留为字符串，金额用两位小数，逐行大于零，总和等于本单已核实的报销合计。可填不同户名，按本次确认的真实户名与账号逐行填写，同一账号仅列一次；单次最多 20 行。已有付款行一并列入本次完整分摊。沿同一单号和最新修订保存并回读，通过后只报告行数、合计与状态。'
   for (const [name, operation, reference] of [
     ['oa-workflow-travel-expense-reimbursement','oa.expense.payment.fill','travel-payment.md'],
     ['oa-workflow-commuting-expense-reimbursement','oa.expense.home.fill','home-travel.md']
@@ -89,7 +92,9 @@ export async function installSplitPayments(root) {
         if (tree === 'oa-skills' && error.code === 'ENOENT') continue
         throw error
       }
-      if (!contents.includes(guidance)) await writeFile(skill, contents.trimEnd() + '\n\n' + operation + '。' + guidance + '\n')
+      const normalized = contents.replaceAll('每行户名均须与本单唯一报销人的 OA 实名完全一致', '可填不同户名，按本次确认的真实户名与账号逐行填写')
+      if (!normalized.includes(guidance)) await writeFile(skill, normalized.trimEnd() + '\n\n' + operation + '。' + guidance + '\n')
+      else if (normalized !== contents) await writeFile(skill, normalized)
     }
   }
   await installTicketRules(root)
